@@ -499,8 +499,16 @@ await test('gate context menu replaces a gate with mapped connections', async ()
     return { x: view.x + (node.x + 38) * view.s, y: view.y + (node.y + 24) * view.s };
   });
   await pg.mouse.click(box.x + point.x, box.y + point.y, { button: 'right' });
+  for (const action of ['Copy', 'Paste', 'Duplicate', 'Delete'])
+    ok(
+      await pg
+        .locator('#cm > .cm-item > button')
+        .filter({ hasText: new RegExp('^' + action + '$') })
+        .isVisible(),
+      action + ' should be directly visible in the context menu'
+    );
+  eq(await pg.locator('#cm > .cm-item').count(), 7, 'edit actions are open while other actions stay grouped');
   await pg.locator('#cm > .cm-item > button').filter({ hasText: 'Component' }).hover();
-  eq(await pg.locator('#cm > .cm-item').count(), 4, 'gate actions are grouped into a short menu');
   await pg.locator('#cm button').filter({ hasText: 'Replace gate' }).click();
   ok(await pg.locator('#repldlg').isVisible(), 'replacement dialog opens from the gate context menu');
   await pg.selectOption('#repltype', 'XOR');

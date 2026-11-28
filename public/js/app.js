@@ -4230,7 +4230,7 @@
             }
           ]
         ],
-        it = [sub('Edit', editItems)];
+        it = [...editItems];
       if (o && MULTI.has(o.type)) {
         componentItems.push(
           [
