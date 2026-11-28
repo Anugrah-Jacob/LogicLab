@@ -321,7 +321,7 @@ await test('canvas zoom extends well beyond the old 3x ceiling', async () => {
   ok(scale > 300, 'zoom percentage should exceed the old 300% limit; got ' + scale);
   await pg.click('#zf');
 });
-await test('parts can be resized and rotated with direct selection handles', async () => {
+await test('parts require Transform mode before resize and rotate handles are active', async () => {
   await pg.evaluate(() => LogicLab.load('half-adder'));
   const box = await pg.locator('#cv').boundingBox();
   const clickAt = await pg.evaluate(() => {
@@ -337,6 +337,9 @@ await test('parts can be resized and rotated with direct selection handles', asy
   });
   await pg.mouse.click(box.x + clickAt.x, box.y + clickAt.y);
   eq(await pg.locator('#cv').evaluate((canvas) => getComputedStyle(canvas).cursor), 'default');
+  await pg.mouse.move(box.x + clickAt.x, box.y + clickAt.y);
+  eq(await pg.locator('#cv').evaluate((canvas) => getComputedStyle(canvas).cursor), 'move');
+  await pg.keyboard.press('Control+t');
   await pg.mouse.move(box.x + clickAt.rotate.x, box.y + clickAt.rotate.y);
   eq(await pg.locator('#cv').evaluate((canvas) => getComputedStyle(canvas).cursor), 'grab');
   await pg.mouse.down();
@@ -391,6 +394,7 @@ await test('multiple selected parts share one transform frame', async () => {
   );
   const box = await pg.locator('#cv').boundingBox();
   await pg.keyboard.press('Control+a');
+  await pg.keyboard.press('Control+t');
   const handle = await pg.evaluate(() => {
     const d = LogicLab.exportProject(),
       h = (n) => (n.type === 'IN' ? 44 : 40),
@@ -412,6 +416,55 @@ await test('multiple selected parts share one transform frame', async () => {
     rotations.every((angle) => angle > 0),
     'the single selection rotation handle rotates all selected parts'
   );
+});
+await test('component body clicks select while only pin clicks disconnect wires', async () => {
+  await pg.evaluate(() =>
+    LogicLab.build({
+      parts: [
+        { id: 'A', type: 'IN' },
+        { id: 'U1', type: 'NOT' }
+      ],
+      wires: [{ from: 'A.0', to: 'U1.0' }]
+    })
+  );
+  const box = await pg.locator('#cv').boundingBox(),
+    points = await pg.evaluate(() => {
+      const doc = LogicLab.exportProject(),
+        input = doc.nodes.find((node) => node.name === 'U1'),
+        view = LogicLabHost.view().v;
+      return {
+        body: { x: view.x + (input.x + 38) * view.s, y: view.y + (input.y + 20) * view.s },
+        pin: { x: view.x + input.x * view.s, y: view.y + (input.y + 20) * view.s }
+      };
+    });
+  await pg.click('#tsel');
+  await pg.mouse.click(box.x + points.body.x, box.y + points.body.y);
+  eq((await pg.evaluate(() => LogicLab.exportProject().wires)).length, 1, 'body click preserves the wire');
+  await pg.mouse.move(box.x + points.body.x, box.y + points.body.y);
+  eq(await pg.locator('#cv').evaluate((canvas) => getComputedStyle(canvas).cursor), 'move');
+  await pg.mouse.click(box.x + points.pin.x, box.y + points.pin.y);
+  eq((await pg.evaluate(() => LogicLab.exportProject().wires)).length, 0, 'pin click disconnects the wire');
+});
+await test('empty-canvas Add component submenu places the chosen part at the click', async () => {
+  await pg.evaluate(() => LogicLab.load(''));
+  const point = await pg.evaluate(() => {
+    const view = LogicLabHost.view().v,
+      rect = LogicLabHost.view().el.getBoundingClientRect(),
+      sx = rect.width * 0.55,
+      sy = rect.height * 0.45;
+    return {
+      screen: { x: rect.x + sx, y: rect.y + sy },
+      world: { x: (sx - view.x) / view.s, y: (sy - view.y) / view.s }
+    };
+  });
+  await pg.mouse.click(point.screen.x, point.screen.y, { button: 'right' });
+  await pg.locator('#cm > .cm-item > button').filter({ hasText: 'Add component' }).hover();
+  await pg.locator('#cm button').filter({ hasText: 'Logic Gates' }).hover();
+  await pg.locator('#cm button').filter({ hasText: /^AND$/ }).click();
+  const result = await pg.evaluate(() => LogicLab.exportProject().nodes[0]);
+  ok(result, 'component was created');
+  ok(Math.abs(result.x + 38 - point.world.x) <= 12, 'part is centered horizontally near the click');
+  ok(Math.abs(result.y + 24 - point.world.y) <= 12, 'part is centered vertically near the click');
 });
 await test('Simplify creates a mapped symbol and Favorites insert independent copies', async () => {
   await pg.evaluate(() =>

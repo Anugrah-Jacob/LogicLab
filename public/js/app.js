@@ -222,6 +222,7 @@
     vcc = 5,
     drag = null,
     handleDrag = null,
+    transformMode = false,
     pan = null,
     marq = null,
     hd = null,
@@ -328,6 +329,23 @@
     nodes.push(n);
     reindex();
     dirty = true;
+    return n;
+  }
+  function insertPalettePart(type, x, y, centered = false) {
+    const n = add(type == 'PB' ? 'IN' : type, x, y);
+    if (type == 'PB') {
+      n.mom = 1;
+      cnt.IN--;
+      n.name = 'PB' + (cnt.PB = (cnt.PB || 0) + 1);
+    }
+    if (centered) {
+      n.x = gs(x - W / 2);
+      n.y = gs(y - hh(n) / 2);
+    }
+    sel = new Set([n]);
+    selN = new Set();
+    selW = null;
+    changed();
     return n;
   }
   /**
@@ -805,7 +823,7 @@
       c.strokeStyle = s ? '#ffb26b' : on ? '#ffd66b' : '#b9812e';
     } else {
       c.lineWidth = on || s ? 3 : 2;
-      c.strokeStyle = s ? cs('--ac') : w.color || cs(on ? '--hi' : '--lo');
+      c.strokeStyle = s ? '#ef4444' : w.color || cs(on ? '--hi' : '--lo');
     }
     c.setLineDash(!pcb && on ? [8, 8] : []);
     c.lineDashOffset = -(t / 30) % 16;
@@ -1024,7 +1042,7 @@
       ];
     c.save();
     c.lineWidth = 1.5 / view.s;
-    c.strokeStyle = '#168cff';
+    c.strokeStyle = '#ef4444';
     c.fillStyle = '#fff';
     c.setLineDash([]);
     c.strokeRect(x0, y0, x1 - x0, y1 - y0);
@@ -1043,6 +1061,7 @@
     c.restore();
   }
   function drawSelectionHandles(c) {
+    if (!transformMode) return;
     const items = selectedObjects();
     if (items.length > 1) {
       drawSelectionFrame(c, selectionBounds(items));
@@ -1054,6 +1073,7 @@
     });
   }
   function handleAt(p) {
+    if (!transformMode) return null;
     const items = selectedObjects();
     if (items.length > 1) {
       const b = selectionBounds(items),
@@ -1318,17 +1338,17 @@
       sl = sel.has(n),
       d = DEF[t];
     c.lineWidth = sl ? 3 : 2;
-    c.strokeStyle = sl ? cs('--ac') : cs('--tx');
+    c.strokeStyle = sl ? '#ef4444' : cs('--tx');
     c.fillStyle = n.color || cs('--pn');
     c.lineJoin = 'round';
     c.font = '600 13px system-ui,sans-serif';
     if (sl) {
-      c.shadowColor = cs('--ac');
+      c.shadowColor = '#ef4444';
       c.shadowBlur = 16;
     }
     if (isG(n)) {
       c.save();
-      c.shadowColor = gateGlow(cs('--ac'), sl ? 0.6 : 0.22);
+      c.shadowColor = gateGlow(sl ? '#ef4444' : cs('--ac'), sl ? 0.8 : 0.22);
       c.shadowBlur = sl ? 18 : 9;
       c.fillStyle = gateFill(c, n.color || cs('--pn'), n.x, n.y, h);
       shape(c, t, n.x, n.y, W, h);
@@ -1491,7 +1511,7 @@
     }
     c.shadowBlur = 0;
     c.font = '10px system-ui,sans-serif';
-    c.fillStyle = sl ? cs('--ac') : cs('--mu');
+    c.fillStyle = sl ? '#ef4444' : cs('--mu');
     c.fillText(n.name, cx, n.y - 8);
     pins(c, n, 0);
     if (d.ff || d.reg) trigBox(c, n);
@@ -1608,13 +1628,13 @@
       o = op(n, 0),
       cy = n.y + h / 2;
     c.lineWidth = sl ? 2.6 : 1.6;
-    c.strokeStyle = sl ? cs('--ac') : cs('--tx');
+    c.strokeStyle = sl ? '#ef4444' : cs('--tx');
     c.fillStyle = cs('--tx');
     c.lineJoin = 'round';
     c.font = '9px system-ui,sans-serif';
     c.textAlign = 'center';
     if (sl) {
-      c.shadowColor = cs('--ac');
+      c.shadowColor = '#ef4444';
       c.shadowBlur = 12;
     }
     if (t == 'IN' && n.mom) {
@@ -1714,7 +1734,7 @@
       }
     }
     c.shadowBlur = 0;
-    c.fillStyle = sl ? cs('--ac') : cs('--mu');
+    c.fillStyle = sl ? '#ef4444' : cs('--mu');
     c.fillText(n.name + ' · BJT', cx, n.y - 8);
     pins(c, n, 0);
   }
@@ -3548,9 +3568,9 @@
       if (x >= n.x && x <= n.x + W && y >= n.y && y <= n.y + hh(n)) return n;
     }
   }
-  function pinHit(p, only) {
+  function pinHit(p, only, radius = PR) {
     let best = null,
-      bestDistance = PR / Math.max(0.25, view.s);
+      bestDistance = radius / Math.max(0.25, view.s);
     const consider = (n, i, out, q) => {
       if ((only == 'input' && out) || (only == 'output' && !out)) return;
       const distance = Math.hypot(q.x - p.x, q.y - p.y);
@@ -4149,7 +4169,8 @@
     changed();
   });
   function ctx(x, y, p) {
-    const n = nodeAt(p),
+    const sub = (label, children) => ({ label, children }),
+      n = nodeAt(p),
       a = n ? null : noteAt(p),
       w = n || a ? null : wireAt(p);
     if (n) {
@@ -4161,7 +4182,6 @@
         changed();
       }
       const o = one(),
-        sub = (label, children) => ({ label, children }),
         editItems = [
           ['Copy', copySelection],
           ['Paste', pasteSelection],
@@ -4169,6 +4189,13 @@
           ['Delete', delSel]
         ],
         componentItems = [
+          [
+            transformMode ? 'Exit Transform' : 'Transform',
+            () => {
+              transformMode = !transformMode;
+              dirty = true;
+            }
+          ],
           ...(o && isG(o) ? [['Replace gate…', () => openReplaceGateDialog(o)]] : []),
           [
             'Rotate 90°',
@@ -4336,12 +4363,20 @@
           ['Ungroup', ungroup],
           ['Delete', delSel]
         ]);
-      } else
+      } else {
+        const componentItems = CATS.map(([category, types]) =>
+          sub(
+            category,
+            types.map((type) => [LBL[type] || type, () => insertPalettePart(type, p.x, p.y, true)])
+          )
+        );
         menu(x, y, [
+          sub('Add component', componentItems),
           ['Select all', selAll],
           ['Paste', pasteSelection],
           ['Fit to screen', fitView]
         ]);
+      }
     }
   }
   /* ---------- view ---------- */
@@ -4439,15 +4474,25 @@
         w: 'ew-resize'
       })[handle];
     const updateCursor = (p) => {
-      const handle = handleDrag || (!RO && tool == 'sel' ? handleAt(p) : null);
+      const onPin = tool == 'sel' && pinHit(p, undefined, 7);
+      const handle = handleDrag || (!onPin && !RO && tool == 'sel' ? handleAt(p) : null);
       c.style.cursor =
-        handle?.op == 'rotate'
-          ? handleDrag
-            ? 'grabbing'
-            : 'grab'
-          : handle?.op == 'resize'
-            ? resizeCursor(handle.handle) || 'default'
-            : 'default';
+        onPin && !handleDrag
+          ? 'default'
+          : handle?.op == 'rotate'
+            ? handleDrag
+              ? 'grabbing'
+              : 'grab'
+            : handle?.op == 'resize'
+              ? resizeCursor(handle.handle) || 'default'
+              : drag ||
+                  (tool == 'sel' &&
+                    selectedObjects().some(
+                      ({ kind, item }) =>
+                        (kind == 'node' && nodeAt(p) === item) || (kind == 'note' && noteAt(p) === item)
+                    ))
+                ? 'move'
+                : 'default';
     };
     const contextTarget = (p) => {
       const n = nodeAt(p);
@@ -4498,11 +4543,12 @@
         return;
       }
       const p = (mouse = pos(e)),
-        ph = pinHit(p),
+        pinRadius = e.pointerType == 'touch' ? 14 : e.pointerType == 'pen' ? 10 : 7,
+        ph = pinHit(p, undefined, tool == 'sel' ? pinRadius : PR),
         add_ = e.shiftKey || e.ctrlKey || e.metaKey;
       if (tool == 'sel') {
         const h = handleAt(p);
-        if (h) {
+        if (h && !ph) {
           const items = h.kind == 'selection' ? selectedObjects() : [{ kind: h.kind, item: h.item }],
             bounds = h.kind == 'selection' ? h.bounds : selectionBounds(items),
             ids = new Set(items.filter((q) => q.kind == 'node').map((q) => q.item.id));
@@ -4949,7 +4995,11 @@
     if (RO) return;
     const k = e.key.toLowerCase(),
       m = e.ctrlKey || e.metaKey;
-    if (!m && ['arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) {
+    if (m && k == 't') {
+      e.preventDefault();
+      transformMode = true;
+      dirty = true;
+    } else if (!m && ['arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) {
       const step = (snapOn ? 12 : 1) * (e.shiftKey ? 5 : 1),
         dx = k == 'arrowleft' ? -step : k == 'arrowright' ? step : 0,
         dy = k == 'arrowup' ? -step : k == 'arrowdown' ? step : 0;
@@ -4983,6 +5033,7 @@
       dup();
     } else if (k == 'escape') {
       pend = null;
+      transformMode = false;
       sel = new Set();
       selN = new Set();
       selW = null;
@@ -5784,7 +5835,7 @@
       s = P.every((n) => sel.has(n)) && A.every((a) => selN.has(a));
     c.save();
     c.fillStyle = s ? '#ff6d5a14' : '#8d909912';
-    c.strokeStyle = s ? cs('--ac') : cs('--mu');
+    c.strokeStyle = s ? '#ef4444' : cs('--mu');
     c.lineWidth = 1.5;
     c.setLineDash([7, 5]);
     c.beginPath();
@@ -5792,7 +5843,7 @@
     c.fill();
     c.stroke();
     c.setLineDash([]);
-    c.fillStyle = s ? cs('--ac') : cs('--mu');
+    c.fillStyle = s ? '#ef4444' : cs('--mu');
     c.font = '600 11px system-ui,sans-serif';
     c.textAlign = 'left';
     c.textBaseline = 'top';
@@ -6896,20 +6947,12 @@
         b.append(s);
         b.onclick = () => {
           view = V[0];
-          const n = add(
-            k == 'PB' ? 'IN' : k,
+          insertPalettePart(
+            k,
             (-view.x + 80) / view.s + Math.random() * 60,
-            (-view.y + 60) / view.s + Math.random() * 60
+            (-view.y + 60) / view.s + Math.random() * 60,
+            false
           );
-          if (k == 'PB') {
-            n.mom = 1;
-            cnt.IN--;
-            n.name = 'PB' + (cnt.PB = (cnt.PB || 0) + 1);
-          }
-          sel = new Set([n]);
-          selN = new Set();
-          selW = null;
-          changed();
           document.body.classList.remove('sh-pal');
         };
         d.querySelector('.pg').append(b);
