@@ -3588,19 +3588,101 @@
   function menu(x, y, items) {
     const m = $('#cm');
     m.innerHTML = '';
-    items.forEach(([l, f]) => {
-      const b = document.createElement('button');
-      b.textContent = l;
-      b.onclick = () => {
-        m.hidden = true;
-        f();
-      };
-      m.append(b);
-    });
+    m.setAttribute('role', 'menu');
+    m.setAttribute('aria-label', 'Context menu');
+    const close = () => {
+      m.hidden = true;
+      m.querySelectorAll('.cm-submenu-trigger').forEach((button) => {
+        button.setAttribute('aria-expanded', 'false');
+        button.parentElement.classList.remove('open');
+        button.parentElement.classList.remove('pinned');
+      });
+    };
+    const addItems = (container, entries) => {
+      entries.forEach((entry) => {
+        const [label, action] = Array.isArray(entry) ? entry : [entry.label, null],
+          children = Array.isArray(entry) ? null : entry.children,
+          wrapper = document.createElement('div'),
+          button = document.createElement('button');
+        wrapper.className = 'cm-item';
+        wrapper.setAttribute('role', 'none');
+        button.type = 'button';
+        button.setAttribute('role', 'menuitem');
+        button.textContent = label;
+        if (children) {
+          wrapper.classList.add('cm-has-submenu');
+          button.className = 'cm-submenu-trigger';
+          button.setAttribute('aria-haspopup', 'menu');
+          button.setAttribute('aria-expanded', 'false');
+          const arrow = document.createElement('span');
+          arrow.className = 'cm-arrow';
+          arrow.setAttribute('aria-hidden', 'true');
+          arrow.textContent = '›';
+          button.append(arrow);
+          const panel = document.createElement('div');
+          panel.className = 'cm-submenu';
+          panel.setAttribute('role', 'menu');
+          addItems(panel, children);
+          wrapper.append(button, panel);
+          const setOpen = (open) => {
+            wrapper.classList.toggle('open', open);
+            button.setAttribute('aria-expanded', String(open));
+            if (open) {
+              const buttonRect = button.getBoundingClientRect(),
+                workRect = $('#wrk').getBoundingClientRect(),
+                panelHeight = panel.getBoundingClientRect().height,
+                roomRight = workRect.right - buttonRect.right,
+                roomLeft = buttonRect.left - workRect.left;
+              wrapper.classList.toggle('opens-left', roomRight < 220 && roomLeft > roomRight);
+              panel.style.top =
+                Math.max(
+                  workRect.top + 4 - buttonRect.top,
+                  Math.min(0, workRect.bottom - 4 - buttonRect.top - panelHeight)
+                ) + 'px';
+              panel.style.maxHeight = Math.max(100, workRect.height - 8) + 'px';
+            }
+          };
+          button.onclick = (event) => {
+            event.stopPropagation();
+            if (wrapper.classList.contains('pinned')) {
+              wrapper.classList.remove('pinned');
+              setOpen(false);
+            } else {
+              wrapper.classList.add('pinned');
+              setOpen(true);
+            }
+          };
+          wrapper.addEventListener('pointerenter', (event) => {
+            if (event.pointerType === 'mouse' && !wrapper.classList.contains('pinned')) setOpen(true);
+          });
+          wrapper.addEventListener('pointerleave', (event) => {
+            if (
+              event.pointerType === 'mouse' &&
+              !wrapper.classList.contains('pinned') &&
+              document.activeElement !== button
+            )
+              setOpen(false);
+          });
+          wrapper.addEventListener('focusin', () => setOpen(true));
+          wrapper.addEventListener('focusout', (event) => {
+            if (!wrapper.contains(event.relatedTarget)) setOpen(false);
+          });
+        } else {
+          button.onclick = (event) => {
+            event.stopPropagation();
+            close();
+            action();
+          };
+          wrapper.append(button);
+        }
+        container.append(wrapper);
+      });
+    };
+    addItems(m, items);
     m.hidden = false;
     const r = $('#wrk').getBoundingClientRect();
-    m.style.left = Math.max(4, Math.min(x - r.left, r.width - 170)) + 'px';
-    m.style.top = Math.max(4, Math.min(y - r.top, r.height - items.length * 34 - 8)) + 'px';
+    m.style.left = Math.max(4, Math.min(x - r.left, r.width - m.offsetWidth - 4)) + 'px';
+    m.style.top = Math.max(4, Math.min(y - r.top, r.height - m.offsetHeight - 8)) + 'px';
   }
   function getFavorites() {
     try {
@@ -4079,10 +4161,14 @@
         changed();
       }
       const o = one(),
-        it = [
+        sub = (label, children) => ({ label, children }),
+        editItems = [
           ['Copy', copySelection],
           ['Paste', pasteSelection],
           ['Duplicate', dup],
+          ['Delete', delSel]
+        ],
+        componentItems = [
           ...(o && isG(o) ? [['Replace gate…', () => openReplaceGateDialog(o)]] : []),
           [
             'Rotate 90°',
@@ -4091,20 +4177,31 @@
               changed();
             }
           ],
+          sub('Scale', [
+            [
+              'Scale up',
+              () => {
+                sel.forEach((q) => (q.scale = Math.min(2.5, (q.scale || 1) + 0.1)));
+                changed();
+              }
+            ],
+            [
+              'Scale down',
+              () => {
+                sel.forEach((q) => (q.scale = Math.max(0.5, (q.scale || 1) - 0.1)));
+                changed();
+              }
+            ]
+          ]),
           [
-            'Scale up',
+            'Toggle waveform',
             () => {
-              sel.forEach((q) => (q.scale = Math.min(2.5, (q.scale || 1) + 0.1)));
-              changed();
+              [...sel].forEach((n) => (n.probe ^= 1));
+              chips();
             }
-          ],
-          [
-            'Scale down',
-            () => {
-              sel.forEach((q) => (q.scale = Math.max(0.5, (q.scale || 1) - 0.1)));
-              changed();
-            }
-          ],
+          ]
+        ],
+        organizeItems = [
           ...(sel.size > 1
             ? [
                 ['Auto arrange selected wires', autoRouteSelectedWires],
@@ -4121,8 +4218,9 @@
               ]
             : []),
           ['Group', group],
-          ['Ungroup', ungroup],
-          ['Delete', delSel],
+          ['Ungroup', ungroup]
+        ],
+        connectionItems = [
           [
             'Disconnect wires',
             () => {
@@ -4131,17 +4229,10 @@
               dirty = true;
             }
           ]
-        ];
-      if ((o && isP(o)) || o)
-        it.push([
-          'Toggle waveform',
-          () => {
-            [...sel].forEach((n) => (n.probe ^= 1));
-            chips();
-          }
-        ]);
+        ],
+        it = [sub('Edit', editItems)];
       if (o && MULTI.has(o.type)) {
-        it.push(
+        componentItems.push(
           [
             '+ Input',
             () => {
@@ -4162,6 +4253,8 @@
           ]
         );
       }
+      if (o || sel.size > 1) it.push(sub('Component', componentItems));
+      it.push(sub('Organize', organizeItems), sub('Connections', connectionItems));
       menu(x, y, it);
     } else if (w) {
       selW = w;

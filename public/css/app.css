@@ -246,7 +246,7 @@ main[data-n='2'] #pcb {
   padding: 4px;
   display: flex;
   flex-direction: column;
-  min-width: 160px;
+  min-width: 188px;
   box-shadow: 0 8px 24px #0006;
 }
 
@@ -408,12 +408,55 @@ main[data-n='2'] #pcb {
 }
 #cm button {
   border: 0;
-  text-align: left;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
   background: none;
   padding: 8px 10px;
+  text-align: left;
+  white-space: nowrap;
+  color: var(--tx);
+  border-radius: 7px;
 }
 #cm button:hover {
   background: var(--bg);
+}
+.cm-item {
+  position: relative;
+}
+.cm-item > button:focus-visible {
+  outline: 2px solid var(--ac);
+  outline-offset: -2px;
+}
+.cm-submenu {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  left: 100%;
+  display: none;
+  min-width: 188px;
+  max-width: min(280px, calc(100vw - 24px));
+  flex-direction: column;
+  overflow: auto;
+  padding: 4px;
+  background: var(--pn);
+  border: 1px solid var(--bd);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px #0006;
+}
+.cm-item.open > .cm-submenu {
+  display: flex;
+}
+.cm-item.opens-left > .cm-submenu {
+  left: auto;
+  right: 100%;
+}
+.cm-arrow {
+  color: var(--mu);
+  font-size: 19px;
+  line-height: 1;
 }
 #side {
   width: 260px;

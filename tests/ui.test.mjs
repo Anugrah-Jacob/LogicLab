@@ -437,6 +437,7 @@ await test('Simplify creates a mapped symbol and Favorites insert independent co
     return { x: v.x + (n.x + 20) * v.s, y: v.y + (n.y + 22) * v.s };
   });
   await pg.mouse.click(box.x + point.x, box.y + point.y, { button: 'right' });
+  await pg.locator('#cm > .cm-item > button').filter({ hasText: 'Organize' }).hover();
   await pg.locator('#cm button').filter({ hasText: 'Simplify selected circuit' }).click();
   await pg.fill('#symname', 'Tiny controller');
   await pg.locator('#symmap select').nth(0).selectOption({ label: 'U1 · Input 1' });
@@ -498,6 +499,8 @@ await test('gate context menu replaces a gate with mapped connections', async ()
     return { x: view.x + (node.x + 38) * view.s, y: view.y + (node.y + 24) * view.s };
   });
   await pg.mouse.click(box.x + point.x, box.y + point.y, { button: 'right' });
+  await pg.locator('#cm > .cm-item > button').filter({ hasText: 'Component' }).hover();
+  eq(await pg.locator('#cm > .cm-item').count(), 4, 'gate actions are grouped into a short menu');
   await pg.locator('#cm button').filter({ hasText: 'Replace gate' }).click();
   ok(await pg.locator('#repldlg').isVisible(), 'replacement dialog opens from the gate context menu');
   await pg.selectOption('#repltype', 'XOR');
@@ -589,7 +592,7 @@ await test('wire context menu supports adding a saved routing bend', async () =>
     return { id: w.a + ':' + w.b, x: r.x, y: r.y, vx: v.x, vy: v.y, s: v.s };
   });
   await pg.mouse.click(box.x + at.vx + at.x * at.s, box.y + at.vy + at.y * at.s, { button: 'right' });
-  await pg.getByRole('button', { name: 'Add bend here' }).click();
+  await pg.locator('#cm button').filter({ hasText: 'Add bend here' }).click();
   const routed = await pg.evaluate(() =>
     LogicLab.exportProject().wires.some((w) => w.bends && w.bends.length)
   );
@@ -633,7 +636,8 @@ await test('auto arrange reroutes only internal wires of the selected parts', as
   await pg.mouse.click(box.x + positions.u.x, box.y + positions.u.y);
   await pg.keyboard.up('Shift');
   await pg.mouse.click(box.x + positions.a.x, box.y + positions.a.y, { button: 'right' });
-  await pg.getByRole('button', { name: 'Auto arrange selected wires' }).click();
+  await pg.locator('#cm > .cm-item > button').filter({ hasText: 'Organize' }).hover();
+  await pg.locator('#cm button').filter({ hasText: 'Auto arrange selected wires' }).click();
   const after = await pg.evaluate(() => LogicLab.exportProject()),
     ids = after.nodes.filter((n) => ['A', 'U1'].includes(n.name)).map((n) => n.id),
     internal = after.wires.find((w) => ids.includes(w.a) && ids.includes(w.b)),
@@ -680,7 +684,8 @@ await test('auto arrange groups fan-out wires into readable source rails', async
     });
   await pg.keyboard.press('Control+a');
   await pg.mouse.click(box.x + point.x, box.y + point.y, { button: 'right' });
-  await pg.getByRole('button', { name: 'Auto arrange selected wires' }).click();
+  await pg.locator('#cm > .cm-item > button').filter({ hasText: 'Organize' }).hover();
+  await pg.locator('#cm button').filter({ hasText: 'Auto arrange selected wires' }).click();
   const after = await pg.evaluate(() => LogicLab.exportProject());
   for (const name of ['A', 'B']) {
     const source = after.nodes.find((node) => node.name === name),
@@ -1252,7 +1257,7 @@ await test('a drawing can be grouped with parts and the group moves as one', asy
       };
     });
   await pg.mouse.click(favoriteBounds.x + point.x, favoriteBounds.y + point.y, { button: 'right' });
-  await pg.getByRole('button', { name: 'Save group to Favorites' }).click();
+  await pg.locator('#cm button').filter({ hasText: 'Save group to Favorites' }).click();
   const favorite = pg.locator('#pal .fav-insert').filter({ hasText: 'Group 1' });
   eq(await favorite.count(), 1, 'saved group appears in Favorites');
   const originalWireCount = await pg.evaluate(() => LogicLab.exportProject().wires.length);
