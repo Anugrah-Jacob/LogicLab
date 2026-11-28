@@ -5,6 +5,7 @@ const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1200, height: 900 } });
 const requests = [];
 let aiCalls = 0;
+let rateLimitCalls = 0;
 await page.route('**/api/**', async (route) => {
   const path = new URL(route.request().url()).pathname;
   if (path === '/api/me')
@@ -18,6 +19,16 @@ await page.route('**/api/**', async (route) => {
   if (path === '/api/projects') return route.fulfill({ json: { projects: [] } });
   if (path === '/api/ai') {
     const body = route.request().postDataJSON();
+    if (body.message.toLowerCase().includes('rate limit test')) {
+      rateLimitCalls++;
+      if (rateLimitCalls === 1)
+        return route.fulfill({
+          status: 429,
+          headers: { 'retry-after': '17' },
+          json: { error: 'Rate limited.', retryAfter: 17 }
+        });
+      return route.fulfill({ json: { tool: null, chat: 'Rate-limited request resumed.' } });
+    }
     requests.push(body);
     if (body.message.toLowerCase().includes('master-slave'))
       return route.fulfill({
@@ -58,6 +69,41 @@ await page.route('**/api/**', async (route) => {
 });
 await page.goto(url);
 await page.waitForFunction(() => window.LogicLab && window.LogicLabHost.user());
+
+await test('AI retry honors the server-provided rate-limit delay', async () => {
+  await page.click('.tc[data-k="full-adder"]');
+  await page.click('#aib');
+  await page.evaluate(() => {
+    window.__nativeRateLimitTimers = { setTimeout: window.setTimeout, setInterval: window.setInterval };
+    window.__rateLimitRetryLabels = [];
+    new MutationObserver(() => {
+      const count = document.querySelector('#am .ai-retry-count');
+      if (count) window.__rateLimitRetryLabels.push(count.textContent);
+    }).observe(document.querySelector('#am'), {
+      attributes: true,
+      childList: true,
+      characterData: true,
+      subtree: true
+    });
+    window.setInterval = (fn, delay, ...args) =>
+      window.__nativeRateLimitTimers.setInterval.call(window, fn, Math.min(Number(delay) || 0, 5), ...args);
+  });
+  await page.fill('#ai #aq', 'rate limit test');
+  await page.click('#ai #aisend');
+  await page.waitForFunction(() => window.__rateLimitRetryLabels.includes('Retrying automatically in 17s'));
+  eq(await page.locator('#am .ai-retry-message').innerText(), 'Rate limit reached.');
+  await page.waitForFunction(() =>
+    document.querySelector('#am').innerText.includes('Rate-limited request resumed.')
+  );
+  eq(rateLimitCalls, 2, 'the request is retried once after the provided delay');
+  await page.evaluate(() => {
+    window.setTimeout = window.__nativeRateLimitTimers.setTimeout;
+    window.setInterval = window.__nativeRateLimitTimers.setInterval;
+    delete window.__nativeRateLimitTimers;
+  });
+  await page.reload();
+  await page.waitForFunction(() => window.LogicLab && window.LogicLabHost.user());
+});
 
 await test('AI retries a structured request and applies the returned expression', async () => {
   await page.click('.tc[data-k="full-adder"]');

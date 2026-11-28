@@ -7,6 +7,7 @@ const app = await startApp();
 const nativeFetch = globalThis.fetch;
 let groqStatus = 429;
 let geminiStatus = 200;
+let groqHeaders = { 'retry-after': '60' };
 const calls = [];
 const upstream = http.createServer(async (req, res) => {
   const chunks = [];
@@ -23,7 +24,7 @@ const upstream = http.createServer(async (req, res) => {
     }
   }
   if (req.url === '/v1/chat/completions' && groqStatus === 429) {
-    res.writeHead(429, { 'content-type': 'application/json', 'retry-after': '60' });
+    res.writeHead(429, { 'content-type': 'application/json', ...groqHeaders });
     return res.end(JSON.stringify({ error: { message: 'rate limit reached' } }));
   }
   res.writeHead(200, { 'content-type': 'application/json' });
@@ -107,12 +108,36 @@ await test('AI falls back from Groq to Gemini and restores recovered Groq', asyn
   ok(calls[1].hasAuthorization, 'Gemini fallback uses its saved API key');
   eq(calls[1].body.max_tokens, 32768, 'Gemini has enough output budget for large circuit plans');
 
+  await saveSetting(app.env, 'ai_fallback_provider', '');
+  await app.env.DB.prepare("DELETE FROM settings WHERE k LIKE 'ai_groq_rate_state:%'").run();
+  groqHeaders = { 'retry-after': '2' };
+  const limited = await ask();
+  const limitedBody = await limited.json();
+  eq(limited.status, 429);
+  eq(limited.headers.get('retry-after'), '2', 'upstream Retry-After is forwarded to the client');
+  eq(limitedBody.retryAfter, 2, 'JSON retry delay matches the upstream header');
+
+  await app.env.DB.prepare("DELETE FROM settings WHERE k LIKE 'ai_groq_rate_state:%'").run();
+  groqHeaders = {
+    'x-ratelimit-remaining-requests': '0',
+    'x-ratelimit-reset-requests': '2m59.56s'
+  };
+  const resetLimited = await ask();
+  const resetBody = await resetLimited.json();
+  eq(resetLimited.status, 429);
+  eq(resetLimited.headers.get('retry-after'), '180', 'request reset duration becomes a client retry delay');
+  eq(resetBody.retryAfter, 180);
+
+  groqHeaders = { 'retry-after': '60' };
+  await saveSetting(app.env, 'ai_fallback_provider', 'gemini');
   const row = await app.env.DB.prepare('SELECT v FROM settings WHERE k=?')
     .bind('ai_groq_rate_state:llama-3.3-70b-versatile')
     .first();
   const state = JSON.parse(row.v);
   state.retryAt = Date.now() - 1;
   state.lastRequestAt = 0;
+  state.remainingRequests = null;
+  state.resetRequestsAt = null;
   await app.env.DB.prepare('UPDATE settings SET v=? WHERE k=?')
     .bind(JSON.stringify(state), 'ai_groq_rate_state:llama-3.3-70b-versatile')
     .run();

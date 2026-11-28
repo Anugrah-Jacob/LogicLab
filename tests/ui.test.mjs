@@ -367,8 +367,9 @@ await test('parts can be resized and rotated with direct selection handles', asy
     };
   });
   await pg.mouse.move(box.x + newPoint.x, box.y + newPoint.y);
-  eq(await pg.locator('#cv').evaluate((canvas) => getComputedStyle(canvas).cursor), 'default');
+  eq(await pg.locator('#cv').evaluate((canvas) => getComputedStyle(canvas).cursor), 'nwse-resize');
   await pg.mouse.down();
+  eq(await pg.locator('#cv').evaluate((canvas) => getComputedStyle(canvas).cursor), 'nwse-resize');
   await pg.mouse.move(box.x + newPoint.x + 35, box.y + newPoint.y + 24);
   await pg.mouse.up();
   const node = await pg.evaluate(() => LogicLab.exportProject().nodes.find((p) => p.type === 'XOR'));
@@ -473,6 +474,57 @@ await test('Simplify creates a mapped symbol and Favorites insert independent co
   eq(doc.wires.length, 6, 'favorite insertion clones internal wiring');
   eq(doc.notes.filter((n) => n.t === 'symbol').length, 2, 'favorite insertion includes the symbol overlay');
   eq(doc.groups.length, 2, 'each symbol and its circuit are grouped');
+});
+await test('gate context menu replaces a gate with mapped connections', async () => {
+  await pg.evaluate(() =>
+    LogicLab.build({
+      parts: [
+        { id: 'A', type: 'IN' },
+        { id: 'B', type: 'IN' },
+        { id: 'U1', type: 'AND' },
+        { id: 'Y', type: 'LED' }
+      ],
+      wires: [
+        { from: 'A.0', to: 'U1.0' },
+        { from: 'B.0', to: 'U1.1' },
+        { from: 'U1.0', to: 'Y.0' }
+      ]
+    })
+  );
+  const box = await pg.locator('#cv').boundingBox();
+  const point = await pg.evaluate(() => {
+    const node = LogicLab.exportProject().nodes.find((item) => item.name === 'U1'),
+      view = LogicLabHost.view().v;
+    return { x: view.x + (node.x + 38) * view.s, y: view.y + (node.y + 24) * view.s };
+  });
+  await pg.mouse.click(box.x + point.x, box.y + point.y, { button: 'right' });
+  await pg.locator('#cm button').filter({ hasText: 'Replace gate' }).click();
+  ok(await pg.locator('#repldlg').isVisible(), 'replacement dialog opens from the gate context menu');
+  await pg.selectOption('#repltype', 'XOR');
+  await pg.locator('#replinputs select').nth(0).selectOption('1');
+  await pg.locator('#replinputs select').nth(1).selectOption('0');
+  await pg.locator('#replsubmit').click();
+  const result = await pg.evaluate(() => {
+    const doc = LogicLab.exportProject(),
+      gate = doc.nodes.find((item) => item.name === 'U1');
+    return {
+      type: gate.type,
+      incoming: doc.wires
+        .filter((wire) => wire.b === gate.id)
+        .map((wire) => [doc.nodes.find((node) => node.id === wire.a).name, wire.bp])
+        .sort(),
+      outgoing: doc.wires.filter((wire) => wire.a === gate.id).length
+    };
+  });
+  eq(result.type, 'XOR');
+  eq(
+    JSON.stringify(result.incoming),
+    JSON.stringify([
+      ['A', 1],
+      ['B', 0]
+    ])
+  );
+  eq(result.outgoing, 1, 'outgoing wires remain connected to the replacement gate');
 });
 await test('palette gate icons keep a high-contrast outline and gradient fill', async () => {
   await pg.evaluate(() => LogicLab.load(''));
@@ -1102,7 +1154,7 @@ await test('touchscreen drag pans the canvas and two-finger pinch zooms', async 
   ok(result.pinchZoomed, 'a two-finger pinch should zoom in');
 });
 
-await test('touchpad scroll pans and pinch zooms while mouse wheel still zooms', async () => {
+await test('two-finger scroll pans while Ctrl or Meta pinch zooms smoothly', async () => {
   await pg.evaluate(() => LogicLab.load('half-adder'));
   const result = await pg.evaluate(() => {
     const canvas = LogicLabHost.view().el,
@@ -1125,8 +1177,11 @@ await test('touchpad scroll pans and pinch zooms while mouse wheel still zooms',
     wheel({ deltaX: 12, deltaY: 35, deltaMode: 0 });
     const scrolled = { ...view };
     const pinchStart = view.s;
-    wheel({ deltaY: -30, deltaMode: 0, ctrlKey: true });
+    wheel({ deltaY: -3, deltaMode: 0, ctrlKey: true });
     const pinched = { ...view };
+    const metaPinchStart = view.s;
+    wheel({ deltaY: -100, deltaMode: 0, metaKey: true });
+    const metaPinched = { ...view };
     wheel({ deltaY: -1, deltaMode: 1 });
     return {
       touchpadPanned: scrolled.x !== before.x || scrolled.y !== before.y,
@@ -1134,15 +1189,25 @@ await test('touchpad scroll pans and pinch zooms while mouse wheel still zooms',
       shiftScrollVertical: shiftScrolled.x === altScrolled.x && shiftScrolled.y !== altScrolled.y,
       touchpadPinched: pinched.s > scrolled.s,
       pinchRatio: pinched.s / pinchStart,
-      wheelZoomed: view.s > pinched.s
+      metaPinched: metaPinched.s > metaPinchStart,
+      clampedPinchRatio: metaPinched.s / metaPinchStart,
+      plainWheelPanned: view.s === metaPinched.s && view.y !== metaPinched.y
     };
   });
   ok(result.touchpadPanned, 'pixel-based touchpad scrolling should pan');
   ok(result.altScrollHorizontal, 'Alt+scroll should move horizontally only');
   ok(result.shiftScrollVertical, 'Shift+scroll should move vertically only');
   ok(result.touchpadPinched, 'Ctrl+wheel pinch should zoom smoothly');
-  ok(Math.abs(result.pinchRatio - Math.exp(0.03)) < 0.001, 'pinch zoom follows smooth trackpad delta speed');
-  ok(result.wheelZoomed, 'a traditional mouse wheel should continue to zoom');
+  ok(
+    Math.abs(result.pinchRatio - Math.pow(2, 0.03)) < 0.001,
+    'pinch zoom follows smooth trackpad delta speed'
+  );
+  ok(result.metaPinched, 'Meta+wheel pinch should zoom');
+  ok(
+    Math.abs(result.clampedPinchRatio - Math.pow(2, 0.1)) < 0.001,
+    'large Ctrl/Meta deltas are clamped to prevent zoom jumps'
+  );
+  ok(result.plainWheelPanned, 'an unmodified wheel event should pan, not zoom');
 });
 
 /* ---- editing, undo/redo, groups, drawings ---- */

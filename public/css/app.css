@@ -346,11 +346,62 @@ main[data-n='2'] #pcb {
   justify-content: flex-end;
   gap: 8px;
 }
-#symdlg .sym-map-title {
+#symdlg .sym-map-title,
+#repldlg .sym-map-title {
   margin: 4px 0 0;
   font-size: 13px;
   font-weight: 700;
   margin-top: 6px;
+}
+#repldlg {
+  width: min(560px, calc(100vw - 32px));
+  max-height: min(80vh, 760px);
+  overflow: auto;
+  border: 1px solid var(--bd);
+  border-radius: 12px;
+  padding: 20px;
+  color: var(--tx);
+  background: var(--pn);
+  box-shadow: 0 18px 60px #0005;
+}
+#repldlg::backdrop {
+  background: #10182888;
+}
+#replform,
+#replinputs,
+#reploutputs {
+  display: grid;
+  gap: 12px;
+}
+#replform h3,
+#replform p {
+  margin: 0;
+}
+#replform label {
+  display: grid;
+  gap: 5px;
+}
+#repldlg select {
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--bd);
+  border-radius: 8px;
+  color: var(--tx);
+  background: var(--bg);
+}
+#replinputs label,
+#reploutputs label {
+  grid-template-columns: minmax(0, 1fr) minmax(130px, 42%);
+  align-items: center;
+  gap: 10px;
+}
+#replerror {
+  color: #dc2626;
+}
+#replform .ex-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }
 #cm[hidden] {
   display: none;

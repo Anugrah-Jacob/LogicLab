@@ -116,7 +116,7 @@
         }
       ]
     </script>
-    <link rel="stylesheet" href="css/app.css?v=d9303afe6737" />
+    <link rel="stylesheet" href="css/app.css?v=448e0c3897e8" />
   </head>
   <body>
     <svg width="0" height="0" style="position: absolute" aria-hidden="true" focusable="false">
@@ -477,6 +477,23 @@
         </div>
       </form>
     </dialog>
+    <dialog id="repldlg">
+      <form method="dialog" id="replform">
+        <h3>Replace gate</h3>
+        <p class="mu">Choose the new gate, then map each incoming connection to an input pin.</p>
+        <label
+          >Replacement gate
+          <select id="repltype"></select>
+        </label>
+        <div id="replinputs"></div>
+        <div id="reploutputs"></div>
+        <p id="replerror" role="alert" hidden></p>
+        <div class="ex-actions">
+          <button value="cancel">Cancel</button>
+          <button id="replsubmit" value="replace">Replace gate</button>
+        </div>
+      </form>
+    </dialog>
     <div id="wl">
       <aside>
         <div class="lgo">
@@ -764,11 +781,11 @@
       ><button data-n="ai" class="fab" aria-label="LogicLab AI">✦</button><button data-n="wave"><span>∿</span>Waveform</button
       ><button data-n="side"><span>⋯</span>More</button>
     </nav>
-    <script defer src="js/config.js?v=d9303afe6737"></script>
-    <script defer src="js/examples.js?v=d9303afe6737"></script>
-    <script defer src="js/ads.js?v=d9303afe6737"></script>
-    <script defer src="js/app.js?v=d9303afe6737"></script>
-    <script defer src="js/merge.js?v=d9303afe6737"></script>
-    <script defer src="js/collab.js?v=d9303afe6737"></script>
+    <script defer src="js/config.js?v=448e0c3897e8"></script>
+    <script defer src="js/examples.js?v=448e0c3897e8"></script>
+    <script defer src="js/ads.js?v=448e0c3897e8"></script>
+    <script defer src="js/app.js?v=448e0c3897e8"></script>
+    <script defer src="js/merge.js?v=448e0c3897e8"></script>
+    <script defer src="js/collab.js?v=448e0c3897e8"></script>
   </body>
 </html>

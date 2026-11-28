@@ -212,6 +212,13 @@ function parseDuration(value) {
   return matches.reduce((total, match) => total + Number(match[1]) * units[match[2]], 0);
 }
 
+function parseRetryAfter(value, now = Date.now()) {
+  const duration = parseDuration(value);
+  if (duration !== null) return duration;
+  const timestamp = Date.parse(value || '');
+  return Number.isFinite(timestamp) ? Math.max(0, timestamp - now) : null;
+}
+
 function readRateHeaders(headers, now = Date.now()) {
   const number = (...names) => {
     for (const name of names) {
@@ -229,7 +236,7 @@ function readRateHeaders(headers, now = Date.now()) {
     }
     return null;
   };
-  const retryMs = parseDuration(headers.get('retry-after'));
+  const retryMs = parseRetryAfter(headers.get('retry-after'), now);
   const limitTokens = number('x-ratelimit-limit-tokens');
   const remainingTokens = number('x-ratelimit-remaining-tokens');
   const resetTokensAt = reset('x-ratelimit-reset-tokens');
@@ -269,13 +276,29 @@ function readTokenLimitError(message) {
 }
 
 class ProviderError extends Error {
-  constructor(message, status, rate, tokenLimitError = null) {
+  constructor(message, status, rate, tokenLimitError = null, rateWaitMs = null) {
     super(message);
     this.name = 'ProviderError';
     this.status = status;
     this.rate = rate;
     this.tokenLimitError = tokenLimitError;
+    this.rateWaitMs = rateWaitMs;
   }
+}
+
+function retryAfterSeconds(error, now = Date.now()) {
+  const rate = error.rate || {};
+  let waitMs = Math.max(0, error.rateWaitMs || 0, (rate.retryAt || 0) - now);
+  if (rate.remainingRequests === 0 && rate.resetRequestsAt > now)
+    waitMs = Math.max(waitMs, rate.resetRequestsAt - now);
+  for (const [remaining, resetAt] of [
+    [rate.remainingTokens, rate.resetTokensAt],
+    [rate.remainingInputTokens, rate.resetInputTokensAt],
+    [rate.remainingOutputTokens, rate.resetOutputTokensAt]
+  ]) {
+    if (remaining === 0 && resetAt > now) waitMs = Math.max(waitMs, resetAt - now);
+  }
+  return Math.max(1, Math.ceil((waitMs || GROQ_RATE_LIMIT_COOLDOWN_MS) / 1000));
 }
 
 const groqRateKey = (model) => `ai_groq_rate_state:${model}`;
@@ -544,12 +567,15 @@ async function callLangChainModel(settings, apiKey, system, messages, tools, max
     };
   } catch (error) {
     const status = Number(error.status || error.response?.status || 502),
-      detail = String(error.message || 'Provider request failed.').slice(0, 500);
+      detail = String(error.message || 'Provider request failed.').slice(0, 500),
+      rate = readRateHeaders(responseHeaders),
+      rateWait = rateWaitMs(rate, estimateInputTokens(system, messages, tools), maxOutputTokens);
     throw new ProviderError(
       `Provider error (${status}): ${detail}`,
       status,
-      readRateHeaders(responseHeaders),
-      readTokenLimitError(detail)
+      rate,
+      readTokenLimitError(detail),
+      rateWait
     );
   }
 }
@@ -792,7 +818,13 @@ export async function aiHandler(request, env, user) {
           const overBudget =
             fitted.estimatedTokens + budget.maxOutputTokens > (groqState.limitTokens ?? GROQ_DEFAULT_TPM);
           if (overBudget || rateWait > intervalWait)
-            throw new ProviderError('Groq rate limit reached.', 429, groqState);
+            throw new ProviderError(
+              'Groq rate limit reached.',
+              429,
+              groqState,
+              null,
+              overBudget ? GROQ_RATE_LIMIT_COOLDOWN_MS : rateWait
+            );
           if (intervalWait) await sleep(intervalWait);
         }
         r = await callModel(
@@ -877,10 +909,11 @@ export async function aiHandler(request, env, user) {
   } catch (e) {
     console.log('ai provider error', e.message);
     if (e instanceof ProviderError && e.status === 429) {
+      const retryAfter = retryAfterSeconds(e);
       return json(
-        { error: 'The AI service is temporarily unavailable. Please try again.', retryAfter: 10 },
+        { error: 'The AI service is temporarily unavailable. Please try again.', retryAfter },
         429,
-        { 'retry-after': '10' }
+        { 'retry-after': String(retryAfter) }
       );
     }
     if (e instanceof ProviderError && e.status === 400 && e.tokenLimitError)

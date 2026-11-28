@@ -3897,6 +3897,175 @@
     const group = selectedGroup();
     if (group) saveGroupFavorite(group);
   }
+  function openReplaceGateDialog(node) {
+    const dialog = $('#repldlg'),
+      typeSelect = $('#repltype'),
+      inputList = $('#replinputs'),
+      outputList = $('#reploutputs'),
+      error = $('#replerror'),
+      incoming = wires.filter((wire) => wire.b == node.id),
+      outgoing = wires.filter((wire) => wire.a == node.id),
+      gateTypes = ['AND', 'OR', 'NAND', 'NOR', 'XOR', 'XNOR', 'NOT', 'BUF'];
+    typeSelect.replaceChildren();
+    gateTypes.forEach((type) => {
+      const option = document.createElement('option');
+      option.value = type;
+      option.textContent = type;
+      typeSelect.append(option);
+    });
+    typeSelect.value = node.type;
+
+    const renderMappings = () => {
+      const target = typeSelect.value,
+        targetNode = {
+          type: target,
+          nin: MULTI.has(target) ? Math.min(16, Math.max(2, nI(node) || 2)) : undefined
+        },
+        inputCount = nI(targetNode),
+        usedPins = new Set();
+      inputList.replaceChildren();
+      outputList.replaceChildren();
+      error.hidden = true;
+      incoming.forEach((wire, index) => {
+        const source = idm.get(wire.a),
+          label = document.createElement('label'),
+          description = document.createElement('span'),
+          select = document.createElement('select');
+        description.textContent =
+          (source ? source.name || source.type : 'Unknown part') + ' · output ' + (wire.ap + 1);
+        const disconnect = document.createElement('option');
+        disconnect.value = '';
+        disconnect.textContent = 'Disconnect';
+        select.append(disconnect);
+        for (let pin = 0; pin < inputCount; pin++) {
+          const option = document.createElement('option');
+          option.value = String(pin);
+          option.textContent = DEF[target].ins[pin] || 'Input ' + (pin + 1);
+          select.append(option);
+        }
+        let defaultPin = wire.bp < inputCount && !usedPins.has(wire.bp) ? wire.bp : -1;
+        if (defaultPin < 0) {
+          for (let pin = 0; pin < inputCount; pin++) {
+            if (!usedPins.has(pin)) {
+              defaultPin = pin;
+              break;
+            }
+          }
+        }
+        if (defaultPin >= 0) {
+          select.value = String(defaultPin);
+          usedPins.add(defaultPin);
+        } else select.value = '';
+        select.dataset.wireIndex = String(index);
+        label.append(description, select);
+        inputList.append(label);
+      });
+      if (incoming.length) {
+        const heading = document.createElement('p');
+        heading.className = 'sym-map-title';
+        heading.textContent = 'Incoming connections';
+        inputList.prepend(heading);
+      } else {
+        const empty = document.createElement('p');
+        empty.className = 'mu';
+        empty.textContent = 'This gate has no incoming connections.';
+        inputList.append(empty);
+      }
+      if (outgoing.length) {
+        const heading = document.createElement('p');
+        heading.className = 'sym-map-title';
+        heading.textContent = 'Outgoing connections';
+        outputList.append(heading);
+        outgoing.forEach((wire, index) => {
+          const destination = idm.get(wire.b),
+            label = document.createElement('label'),
+            description = document.createElement('span'),
+            select = document.createElement('select'),
+            keep = document.createElement('option'),
+            disconnect = document.createElement('option');
+          description.textContent =
+            'Output ' +
+            (wire.ap + 1) +
+            ' → ' +
+            (destination ? destination.name || destination.type : 'Unknown part');
+          keep.value = 'keep';
+          keep.textContent = 'Keep connection';
+          disconnect.value = 'disconnect';
+          disconnect.textContent = 'Disconnect';
+          select.append(keep, disconnect);
+          select.dataset.wireIndex = String(index);
+          label.append(description, select);
+          outputList.append(label);
+        });
+      }
+    };
+
+    renderMappings();
+    typeSelect.onchange = renderMappings;
+    error.hidden = true;
+    dialog.showModal();
+  }
+  $('#replform').addEventListener('submit', (event) => {
+    if (!event.submitter || event.submitter.value != 'replace') return;
+    event.preventDefault();
+    const selected = one(),
+      target = $('#repltype').value,
+      inputMaps = [...$('#replinputs').querySelectorAll('select')],
+      outputMaps = [...$('#reploutputs').querySelectorAll('select')],
+      pins = inputMaps.map((select) => select.value).filter((value) => value !== ''),
+      error = $('#replerror');
+    if (!selected || !isG(selected)) {
+      error.textContent = 'The selected gate is no longer available.';
+      error.hidden = false;
+      return;
+    }
+    if (new Set(pins).size != pins.length) {
+      error.textContent = 'Each input pin can have only one incoming connection.';
+      error.hidden = false;
+      return;
+    }
+    const incoming = wires.filter((wire) => wire.b == selected.id),
+      outgoing = wires.filter((wire) => wire.a == selected.id),
+      targetNode = {
+        type: target,
+        nin: MULTI.has(target) ? Math.min(16, Math.max(2, nI(selected) || 2)) : undefined
+      },
+      inputCount = nI(targetNode);
+    if (
+      inputMaps.some((select) => select.value !== '' && Number(select.value) >= inputCount) ||
+      inputMaps.length != incoming.length ||
+      outputMaps.length != outgoing.length
+    ) {
+      error.textContent = 'The connections changed. Close this dialog and try again.';
+      error.hidden = false;
+      return;
+    }
+    const inputKeep = new Set(
+        inputMaps
+          .filter((select) => select.value !== '')
+          .map((select) => incoming[Number(select.dataset.wireIndex)])
+      ),
+      outputKeep = new Set(
+        outputMaps
+          .filter((select) => select.value == 'keep')
+          .map((select) => outgoing[Number(select.dataset.wireIndex)])
+      );
+    inputMaps.forEach((select) => {
+      if (select.value !== '') incoming[Number(select.dataset.wireIndex)].bp = Number(select.value);
+    });
+    selected.type = target;
+    if (MULTI.has(target)) selected.nin = targetNode.nin;
+    else delete selected.nin;
+    selected.av = null;
+    selected.po = null;
+    wires = wires.filter(
+      (wire) =>
+        (wire.b != selected.id || inputKeep.has(wire)) && (wire.a != selected.id || outputKeep.has(wire))
+    );
+    reindex();
+    $('#repldlg').close();
+    changed();
+  });
   function ctx(x, y, p) {
     const n = nodeAt(p),
       a = n ? null : noteAt(p),
@@ -3914,6 +4083,7 @@
           ['Copy', copySelection],
           ['Paste', pasteSelection],
           ['Duplicate', dup],
+          ...(o && isG(o) ? [['Replace gate…', () => openReplaceGateDialog(o)]] : []),
           [
             'Rotate 90°',
             () => {
@@ -4164,13 +4334,27 @@
       const r = c.getBoundingClientRect();
       return { x: (e.clientX - r.left - view.x) / view.s, y: (e.clientY - r.top - view.y) / view.s };
     };
+    const resizeCursor = (handle) =>
+      ({
+        nw: 'nwse-resize',
+        se: 'nwse-resize',
+        ne: 'nesw-resize',
+        sw: 'nesw-resize',
+        n: 'ns-resize',
+        s: 'ns-resize',
+        e: 'ew-resize',
+        w: 'ew-resize'
+      })[handle];
     const updateCursor = (p) => {
+      const handle = handleDrag || (!RO && tool == 'sel' ? handleAt(p) : null);
       c.style.cursor =
-        !RO && tool == 'sel' && (handleDrag?.op == 'rotate' || (!handleDrag && handleAt(p)?.op == 'rotate'))
+        handle?.op == 'rotate'
           ? handleDrag
             ? 'grabbing'
             : 'grab'
-          : 'default';
+          : handle?.op == 'resize'
+            ? resizeCursor(handle.handle) || 'default'
+            : 'default';
     };
     const contextTarget = (p) => {
       const n = nodeAt(p);
@@ -4619,16 +4803,20 @@
       e.preventDefault();
       const r = c.getBoundingClientRect();
       view = V[c === cv ? 0 : 1];
+      const scaleDelta = (delta) =>
+          e.deltaMode == 1 ? delta * 16 : e.deltaMode == 2 ? delta * r.height : delta,
+        dx = scaleDelta(e.deltaX),
+        dy = scaleDelta(e.deltaY);
       if (e.altKey) {
-        view.x -= e.deltaY || e.deltaX;
+        view.x -= dy || dx;
       } else if (e.shiftKey) {
-        view.y -= e.deltaY || e.deltaX;
-      } else if (e.ctrlKey || e.deltaMode != 0) {
-        const delta = e.deltaMode == 1 ? e.deltaY * 16 : e.deltaMode == 2 ? e.deltaY * r.height : e.deltaY;
-        zoom(Math.exp(-delta * 0.001), e.clientX - r.left, e.clientY - r.top, c);
+        view.y -= dy || dx;
+      } else if (e.ctrlKey || e.metaKey) {
+        const delta = Math.max(-10, Math.min(10, dy));
+        zoom(Math.pow(2, -delta * 0.01), e.clientX - r.left, e.clientY - r.top, c);
       } else {
-        view.x -= e.deltaX;
-        view.y -= e.deltaY;
+        view.x -= dx;
+        view.y -= dy;
       }
     };
   }
@@ -7245,7 +7433,7 @@
     return m.slice(i);
   }
   const DOTS = '<span class="dots"><i></i><i></i><i></i></span>';
-  const aiWait = (node, seconds, visible = true) =>
+  const aiWait = (node, seconds, visible = true, message = 'Still working…') =>
     new Promise((resolve) => {
       if (!visible) {
         const timer = setTimeout(resolve, seconds * 1000);
@@ -7257,7 +7445,9 @@
       let remaining = seconds;
       node.className = 'bb a ai-retrying';
       node.innerHTML =
-        '<span class="ai-retry-message">Still working…</span><span class="ai-retry-count">Retrying automatically in ' +
+        '<span class="ai-retry-message">' +
+        esc(message) +
+        '</span><span class="ai-retry-count">Retrying automatically in ' +
         remaining +
         's</span><button type="button" class="ai-retry-now">Retry now</button>';
       const count = node.querySelector('.ai-retry-count');
@@ -7283,8 +7473,10 @@
       } catch (e) {
         if (e.status && ![429, 502, 503, 504].includes(e.status)) throw e;
         if (attempt >= 6) throw e;
-        const visible = attempt >= 3;
-        await aiWait(node, 5 + attempt * 10, visible);
+        const rateLimited = e.status === 429,
+          waitSeconds = Math.max(5 + attempt * 10, rateLimited ? e.retryAfter : 0),
+          visible = attempt >= 3 || rateLimited;
+        await aiWait(node, waitSeconds, visible, rateLimited ? 'Rate limit reached.' : 'Still working…');
         attempt++;
       }
     }
