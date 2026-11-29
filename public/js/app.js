@@ -4638,15 +4638,6 @@
           return;
         }
       }
-      if (
-        transformMode &&
-        !selectedObjects().some(({ kind, item }) =>
-          kind == 'node' ? nodeAt(p) === item : noteAt(p) === item
-        )
-      ) {
-        transformMode = false;
-        dirty = true;
-      }
       if (e.pointerType == 'touch' && (c === cv ? vw[0] : vw[1]) != 'bb') {
         cancelTouchHold();
         const hold = {
@@ -4985,12 +4976,16 @@
     c.ondblclick = (e) => {
       if (RO || tool != 'sel') return;
       const a = noteAt(pos(e));
-      if (!a || a.t != 'text') return;
+      if (!a || !['rect', 'ell', 'line', 'arrow', 'pen', 'text'].includes(a.t)) return;
       e.preventDefault();
-      const text = prompt('Edit text:', a.s);
-      if (text !== null && text.length) {
-        a.s = text;
-        changed();
+      transformMode = !transformMode;
+      dirty = true;
+      if (a.t == 'text') {
+        const text = prompt('Edit text:', a.s);
+        if (text !== null && text.length) {
+          a.s = text;
+          changed();
+        }
       }
     };
     c.onpointerleave = () => {
@@ -5029,10 +5024,6 @@
     'pointerdown',
     (e) => {
       if (!e.target.closest('#cm')) $('#cm').hidden = true;
-      if (transformMode && e.target !== cv && e.target !== pc) {
-        transformMode = false;
-        dirty = true;
-      }
     },
     true
   );
@@ -5061,20 +5052,22 @@
   addEventListener(
     'keydown',
     (e) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() == 't') e.preventDefault();
+      if ((e.ctrlKey || e.metaKey) && ['q', 't'].includes(e.key.toLowerCase())) e.preventDefault();
     },
     true
   );
   onkeydown = (e) => {
-    if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
     if (RO) return;
     const k = e.key.toLowerCase(),
       m = e.ctrlKey || e.metaKey;
-    if (m && k == 't') {
+    if (m && ['q', 't'].includes(k)) {
       e.preventDefault();
-      transformMode = true;
+      transformMode = !transformMode;
       dirty = true;
-    } else if (!m && ['arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) {
+      return;
+    }
+    if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
+    if (!m && ['arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) {
       const step = (snapOn ? 12 : 1) * (e.shiftKey ? 5 : 1),
         dx = k == 'arrowleft' ? -step : k == 'arrowright' ? step : 0,
         dy = k == 'arrowup' ? -step : k == 'arrowdown' ? step : 0;
@@ -5290,6 +5283,7 @@
     selN = new Set();
     selW = null;
     pend = null;
+    transformMode = false;
     T0 = 0;
     reindex();
   }

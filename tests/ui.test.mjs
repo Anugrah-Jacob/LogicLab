@@ -392,6 +392,7 @@ await test('multiple selected parts share one transform frame', async () => {
       ]
     })
   );
+  await pg.keyboard.press('Escape');
   const box = await pg.locator('#cv').boundingBox();
   await pg.keyboard.press('Control+a');
   await pg.keyboard.press('Control+t');
@@ -1253,9 +1254,8 @@ await test('shapes expose pixel dimensions and text can be edited and transforme
   eq([Math.abs(rect.x1 - rect.x0), Math.abs(rect.y1 - rect.y0)], [135, 95]);
 
   const textPoint = await screen(205, 85);
-  await pg.mouse.click(box.x + textPoint.x, box.y + textPoint.y, { button: 'right' });
-  await pg.locator('#cm button').filter({ hasText: 'Transform' }).click();
-  await pg.keyboard.press('Control+t');
+  await pg.mouse.click(box.x + textPoint.x, box.y + textPoint.y);
+  await pg.keyboard.press('Control+q');
   const textBefore = await pg.evaluate(() =>
     LogicLab.exportProject().notes.find((note) => note.t === 'text')
   );
@@ -1265,7 +1265,11 @@ await test('shapes expose pixel dimensions and text can be edited and transforme
   );
   rotatePoint.y -= 30;
   await pg.mouse.move(box.x + rotatePoint.x, box.y + rotatePoint.y);
-  eq(await pg.locator('#cv').evaluate((canvas) => getComputedStyle(canvas).cursor), 'grab');
+  eq(
+    await pg.locator('#cv').evaluate((canvas) => getComputedStyle(canvas).cursor),
+    'grab',
+    'text transform is active'
+  );
 
   pg.once('dialog', (dialog) => dialog.accept('Updated text'));
   await pg.mouse.dblclick(box.x + textPoint.x, box.y + textPoint.y);
@@ -1273,27 +1277,60 @@ await test('shapes expose pixel dimensions and text can be edited and transforme
     await pg.evaluate(() => LogicLab.exportProject().notes.find((note) => note.t === 'text').s),
     'Updated text'
   );
-  await pg.mouse.click(box.x + (await screen(400, 350)).x, box.y + (await screen(400, 350)).y);
-  const afterEdit = await pg.evaluate(() => LogicLab.exportProject().notes.find((note) => note.t === 'text'));
-  const newRotatePoint = await screen(
-    afterEdit.x0 + (afterEdit.s.length * afterEdit.fs * 0.6) / 2,
-    afterEdit.y0
+  await pg.keyboard.press('Control+q');
+  rect = await pg.evaluate(() => LogicLab.exportProject().notes.find((note) => note.t === 'rect'));
+  const shapePoint = await screen((rect.x0 + rect.x1) / 2, (rect.y0 + rect.y1) / 2);
+  await pg.mouse.click(box.x + shapePoint.x, box.y + shapePoint.y);
+  const shapeRotatePoint = await screen((rect.x0 + rect.x1) / 2, rect.y0);
+  shapeRotatePoint.y -= 30;
+  await pg.mouse.move(box.x + shapeRotatePoint.x, box.y + shapeRotatePoint.y);
+  eq(
+    await pg.locator('#cv').evaluate((canvas) => getComputedStyle(canvas).cursor),
+    'grab',
+    'shape transform stays active'
   );
-  newRotatePoint.y -= 30;
-  await pg.mouse.move(box.x + newRotatePoint.x, box.y + newRotatePoint.y);
-  eq(await pg.locator('#cv').evaluate((canvas) => getComputedStyle(canvas).cursor), 'default');
+  await pg.locator('#side .stabs button[data-t="c"]').click();
+  await pg.mouse.move(box.x + shapeRotatePoint.x, box.y + shapeRotatePoint.y);
+  eq(
+    await pg.locator('#cv').evaluate((canvas) => getComputedStyle(canvas).cursor),
+    'grab',
+    'outside clicks do not exit transform'
+  );
+  await pg.keyboard.press('Control+q');
+  await pg.mouse.move(box.x + shapeRotatePoint.x, box.y + shapeRotatePoint.y);
+  eq(
+    await pg.locator('#cv').evaluate((canvas) => getComputedStyle(canvas).cursor),
+    'default',
+    'Ctrl+Q exits transform'
+  );
+  await pg.mouse.dblclick(box.x + shapePoint.x, box.y + shapePoint.y);
+  await pg.mouse.move(box.x + shapeRotatePoint.x, box.y + shapeRotatePoint.y);
+  eq(
+    await pg.locator('#cv').evaluate((canvas) => getComputedStyle(canvas).cursor),
+    'grab',
+    'double-click enables transform'
+  );
+  await pg.mouse.dblclick(box.x + shapePoint.x, box.y + shapePoint.y);
+  await pg.mouse.move(box.x + shapeRotatePoint.x, box.y + shapeRotatePoint.y);
+  eq(
+    await pg.locator('#cv').evaluate((canvas) => getComputedStyle(canvas).cursor),
+    'default',
+    'double-click toggles transform off'
+  );
 
-  const prevented = await pg.evaluate(() => {
-    const event = new KeyboardEvent('keydown', {
-      key: 't',
-      ctrlKey: true,
-      bubbles: true,
-      cancelable: true
-    });
-    document.dispatchEvent(event);
-    return event.defaultPrevented;
-  });
-  ok(prevented, 'Ctrl+T should be intercepted instead of opening a browser tab');
+  for (const key of ['q', 't']) {
+    const prevented = await pg.evaluate((key) => {
+      const event = new KeyboardEvent('keydown', {
+        key,
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true
+      });
+      document.dispatchEvent(event);
+      return event.defaultPrevented;
+    }, key);
+    ok(prevented, `Ctrl+${key.toUpperCase()} should be intercepted instead of triggering the browser`);
+  }
 });
 
 await test('middle-button drag pans the canvas', async () => {
