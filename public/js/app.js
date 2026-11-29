@@ -1276,6 +1276,26 @@
         h.handle.includes('w') ? x1 + (x - x1) * sx : x0 + (x - x0) * sx,
         h.handle.includes('n') ? y1 + (y - y1) * sy : y0 + (y - y0) * sy
       ]);
+    } else if (a.t == 'text') {
+      const dx = p.x - h.start.x,
+        dy = p.y - h.start.y,
+        width = Math.max(1, h.bounds[2] - h.bounds[0]),
+        height = Math.max(1, h.bounds[3] - h.bounds[1]),
+        sx = Math.max(
+          0.1,
+          Math.abs(width + (h.handle.includes('e') ? dx : h.handle.includes('w') ? -dx : 0)) / width
+        ),
+        sy = Math.max(
+          0.1,
+          Math.abs(height + (h.handle.includes('s') ? dy : h.handle.includes('n') ? -dy : 0)) / height
+        ),
+        factor =
+          h.handle.includes('e') || h.handle.includes('w')
+            ? h.handle.includes('n') || h.handle.includes('s')
+              ? Math.sqrt(sx * sy)
+              : sx
+            : sy;
+      a.fs = Math.max(8, Math.min(120, r.fs * factor));
     } else {
       const dx = p.x - h.start.x,
         dy = p.y - h.start.y;
@@ -1283,7 +1303,6 @@
       if (h.handle.includes('e')) a.x1 = r.x1 + dx;
       if (h.handle.includes('n')) a.y0 = r.y0 + dy;
       if (h.handle.includes('s')) a.y1 = r.y1 + dy;
-      if (a.t == 'text') a.fs = Math.max(8, Math.min(120, r.fs + (h.handle.includes('s') ? dy : 0)));
     }
   }
   function bbox(mx, my) {
@@ -3091,7 +3110,11 @@
         (a.bc || a.c || '#e8543a') +
         '"></label>' +
         (['rect', 'ell'].includes(a.t)
-          ? '<label><input type="checkbox" id="nfill"' +
+          ? '<label>Width <span><input type="number" id="nwidth" min="1" step="1" value="' +
+            Math.round(Math.abs(a.x1 - a.x0)) +
+            '" style="width:64px"> px</span></label><label>Height <span><input type="number" id="nheight" min="1" step="1" value="' +
+            Math.round(Math.abs(a.y1 - a.y0)) +
+            '" style="width:64px"> px</span></label><label><input type="checkbox" id="nfill"' +
             (a.fillOn ? ' checked' : '') +
             '> Fill shape</label><label>Fill <input type="color" id="nfc" value="' +
             (a.fc || '#e8543a') +
@@ -3105,6 +3128,18 @@
           a.fs = Math.max(8, Math.min(120, +ev.target.value || 8));
           dirty = true;
         };
+      if (['rect', 'ell'].includes(a.t)) {
+        $('#nwidth').oninput = (ev) => {
+          const direction = Math.sign(a.x1 - a.x0) || 1;
+          a.x1 = a.x0 + direction * Math.max(1, +ev.target.value || 1);
+          dirty = true;
+        };
+        $('#nheight').oninput = (ev) => {
+          const direction = Math.sign(a.y1 - a.y0) || 1;
+          a.y1 = a.y0 + direction * Math.max(1, +ev.target.value || 1);
+          dirty = true;
+        };
+      }
       if (a.t == 'text') {
         $('#tx0').oninput = (ev) => {
           a.x0 = +ev.target.value || 0;
@@ -3641,6 +3676,8 @@
           button.append(arrow);
           const panel = document.createElement('div');
           panel.className = 'cm-submenu';
+          if (children.some((child) => !Array.isArray(child) && Array.isArray(child.children)))
+            panel.classList.add('cm-submenu-nested');
           panel.setAttribute('role', 'menu');
           addItems(panel, children);
           wrapper.append(button, panel);
@@ -4329,6 +4366,13 @@
           changed();
         }
         menu(x, y, [
+          [
+            transformMode ? 'Exit Transform' : 'Transform',
+            () => {
+              transformMode = !transformMode;
+              dirty = true;
+            }
+          ],
           ...(selectedGroup() ? [['Save group to Favorites', saveSelectedGroup]] : []),
           ...(a.t == 'symbol' ? [['Save symbol to Favorites', () => saveFavorite(a)]] : []),
           ['Copy', copySelection],
@@ -4593,6 +4637,15 @@
           updateCursor(p);
           return;
         }
+      }
+      if (
+        transformMode &&
+        !selectedObjects().some(({ kind, item }) =>
+          kind == 'node' ? nodeAt(p) === item : noteAt(p) === item
+        )
+      ) {
+        transformMode = false;
+        dirty = true;
       }
       if (e.pointerType == 'touch' && (c === cv ? vw[0] : vw[1]) != 'bb') {
         cancelTouchHold();
@@ -4929,6 +4982,17 @@
       commit();
     };
     c.onpointercancel = c.onpointerup;
+    c.ondblclick = (e) => {
+      if (RO || tool != 'sel') return;
+      const a = noteAt(pos(e));
+      if (!a || a.t != 'text') return;
+      e.preventDefault();
+      const text = prompt('Edit text:', a.s);
+      if (text !== null && text.length) {
+        a.s = text;
+        changed();
+      }
+    };
     c.onpointerleave = () => {
       if (!handleDrag) c.style.cursor = 'default';
     };
@@ -4965,6 +5029,10 @@
     'pointerdown',
     (e) => {
       if (!e.target.closest('#cm')) $('#cm').hidden = true;
+      if (transformMode && e.target !== cv && e.target !== pc) {
+        transformMode = false;
+        dirty = true;
+      }
     },
     true
   );
@@ -4990,6 +5058,13 @@
     changed();
     return true;
   }
+  addEventListener(
+    'keydown',
+    (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() == 't') e.preventDefault();
+    },
+    true
+  );
   onkeydown = (e) => {
     if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
     if (RO) return;

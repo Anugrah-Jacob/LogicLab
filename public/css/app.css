@@ -446,6 +446,9 @@ main[data-n='2'] #pcb {
   border-radius: 10px;
   box-shadow: 0 8px 24px #0006;
 }
+.cm-submenu-nested {
+  overflow: visible;
+}
 .cm-item.open > .cm-submenu {
   display: flex;
 }

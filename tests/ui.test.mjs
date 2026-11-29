@@ -466,6 +466,31 @@ await test('empty-canvas Add component submenu places the chosen part at the cli
   ok(Math.abs(result.x + 38 - point.world.x) <= 12, 'part is centered horizontally near the click');
   ok(Math.abs(result.y + 24 - point.world.y) <= 12, 'part is centered vertically near the click');
 });
+await test('context-menu submenus can open a third level', async () => {
+  await pg.evaluate(() => LogicLab.load('half-adder'));
+  const box = await pg.locator('#cv').boundingBox();
+  const point = await pg.evaluate(() => {
+    const node = LogicLab.exportProject().nodes.find((item) => item.type === 'XOR'),
+      view = LogicLabHost.view().v;
+    return {
+      x: view.x + (node.x + 38) * view.s,
+      y: view.y + (node.y + 24) * view.s
+    };
+  });
+  await pg.mouse.click(box.x + point.x, box.y + point.y, { button: 'right' });
+  const component = pg.locator('#cm .cm-has-submenu > button').filter({ hasText: /^Component/ });
+  await component.hover();
+  const scale = pg.locator('#cm .cm-has-submenu > button').filter({ hasText: /^Scale/ });
+  await scale.hover();
+  const scalePanel = scale.locator('xpath=..').locator('.cm-submenu');
+  ok(await scalePanel.isVisible(), 'third-level Scale submenu should be visible');
+  eq(
+    await scalePanel.evaluate((panel) => getComputedStyle(panel.parentElement.parentElement).overflow),
+    'visible',
+    'the containing submenu must not clip its child panel'
+  );
+  ok(await scalePanel.getByRole('menuitem', { name: 'Scale up' }).isVisible(), 'Scale up is reachable');
+});
 await test('Simplify creates a mapped symbol and Favorites insert independent copies', async () => {
   await pg.evaluate(() =>
     LogicLab.build({
@@ -1165,6 +1190,110 @@ await test('drawing inspector controls opacity and text position, size, and alig
   await pg.locator('#talign').selectOption('right');
   const text = await pg.evaluate(() => LogicLab.exportProject().notes.find((note) => note.t === 'text'));
   eq([text.x0, text.y0, text.fs, text.align], [180, 90, 32, 'right']);
+});
+await test('shapes expose pixel dimensions and text can be edited and transformed', async () => {
+  await pg.evaluate(() => {
+    LogicLab.load('');
+    const doc = LogicLab.exportProject();
+    doc.uid = 202;
+    doc.notes = [
+      {
+        id: 200,
+        t: 'rect',
+        l: 1,
+        c: '#123456',
+        bc: '#123456',
+        fc: '#abcdef',
+        fillOn: true,
+        w: 2,
+        x0: 80,
+        y0: 60,
+        x1: 160,
+        y1: 120,
+        rot: 0
+      },
+      {
+        id: 201,
+        t: 'text',
+        l: 1,
+        c: '#123456',
+        bc: '#123456',
+        fc: '#123456',
+        fillOn: false,
+        w: 2,
+        x0: 200,
+        y0: 80,
+        x1: 200,
+        y1: 80,
+        s: 'Editable text',
+        fs: 20,
+        align: 'left',
+        rot: 0
+      }
+    ];
+    LogicLab.importProject(doc);
+  });
+  await pg.click('#side .stabs button[data-t="c"]');
+  const box = await pg.locator('#cv').boundingBox();
+  const screen = (x, y) =>
+    pg.evaluate(
+      ({ x, y }) => {
+        const { v } = LogicLabHost.view();
+        return { x: v.x + x * v.s, y: v.y + y * v.s };
+      },
+      { x, y }
+    );
+  const shape = await screen(120, 90);
+  await pg.mouse.click(box.x + shape.x, box.y + shape.y);
+  eq(await pg.locator('#nwidth').inputValue(), '80');
+  eq(await pg.locator('#nheight').inputValue(), '60');
+  await pg.locator('#nwidth').fill('135');
+  await pg.locator('#nheight').fill('95');
+  let rect = await pg.evaluate(() => LogicLab.exportProject().notes.find((note) => note.t === 'rect'));
+  eq([Math.abs(rect.x1 - rect.x0), Math.abs(rect.y1 - rect.y0)], [135, 95]);
+
+  const textPoint = await screen(205, 85);
+  await pg.mouse.click(box.x + textPoint.x, box.y + textPoint.y, { button: 'right' });
+  await pg.locator('#cm button').filter({ hasText: 'Transform' }).click();
+  await pg.keyboard.press('Control+t');
+  const textBefore = await pg.evaluate(() =>
+    LogicLab.exportProject().notes.find((note) => note.t === 'text')
+  );
+  const rotatePoint = await screen(
+    textBefore.x0 + (textBefore.s.length * textBefore.fs * 0.6) / 2,
+    textBefore.y0
+  );
+  rotatePoint.y -= 30;
+  await pg.mouse.move(box.x + rotatePoint.x, box.y + rotatePoint.y);
+  eq(await pg.locator('#cv').evaluate((canvas) => getComputedStyle(canvas).cursor), 'grab');
+
+  pg.once('dialog', (dialog) => dialog.accept('Updated text'));
+  await pg.mouse.dblclick(box.x + textPoint.x, box.y + textPoint.y);
+  eq(
+    await pg.evaluate(() => LogicLab.exportProject().notes.find((note) => note.t === 'text').s),
+    'Updated text'
+  );
+  await pg.mouse.click(box.x + (await screen(400, 350)).x, box.y + (await screen(400, 350)).y);
+  const afterEdit = await pg.evaluate(() => LogicLab.exportProject().notes.find((note) => note.t === 'text'));
+  const newRotatePoint = await screen(
+    afterEdit.x0 + (afterEdit.s.length * afterEdit.fs * 0.6) / 2,
+    afterEdit.y0
+  );
+  newRotatePoint.y -= 30;
+  await pg.mouse.move(box.x + newRotatePoint.x, box.y + newRotatePoint.y);
+  eq(await pg.locator('#cv').evaluate((canvas) => getComputedStyle(canvas).cursor), 'default');
+
+  const prevented = await pg.evaluate(() => {
+    const event = new KeyboardEvent('keydown', {
+      key: 't',
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true
+    });
+    document.dispatchEvent(event);
+    return event.defaultPrevented;
+  });
+  ok(prevented, 'Ctrl+T should be intercepted instead of opening a browser tab');
 });
 
 await test('middle-button drag pans the canvas', async () => {
