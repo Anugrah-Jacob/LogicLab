@@ -4638,6 +4638,15 @@
           return;
         }
       }
+      if (
+        transformMode &&
+        !selectedObjects().some(({ kind, item }) =>
+          kind == 'node' ? nodeAt(p) === item : noteAt(p) === item
+        )
+      ) {
+        transformMode = false;
+        dirty = true;
+      }
       if (e.pointerType == 'touch' && (c === cv ? vw[0] : vw[1]) != 'bb') {
         cancelTouchHold();
         const hold = {
@@ -4978,7 +4987,11 @@
       const a = noteAt(pos(e));
       if (!a || !['rect', 'ell', 'line', 'arrow', 'pen', 'text'].includes(a.t)) return;
       e.preventDefault();
-      transformMode = !transformMode;
+      const group = pickSet(a, 1, e.altKey);
+      sel = new Set(group.ns);
+      selN = new Set(group.as);
+      selW = null;
+      transformMode = true;
       dirty = true;
       if (a.t == 'text') {
         const text = prompt('Edit text:', a.s);
@@ -5024,6 +5037,10 @@
     'pointerdown',
     (e) => {
       if (!e.target.closest('#cm')) $('#cm').hidden = true;
+      if (transformMode && e.target !== cv && e.target !== pc) {
+        transformMode = false;
+        dirty = true;
+      }
     },
     true
   );
@@ -5057,17 +5074,19 @@
     true
   );
   onkeydown = (e) => {
+    if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
     if (RO) return;
     const k = e.key.toLowerCase(),
       m = e.ctrlKey || e.metaKey;
-    if (m && ['q', 't'].includes(k)) {
+    if (m && k == 'q') {
       e.preventDefault();
       transformMode = !transformMode;
       dirty = true;
-      return;
-    }
-    if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
-    if (!m && ['arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) {
+    } else if (m && k == 't') {
+      e.preventDefault();
+      transformMode = true;
+      dirty = true;
+    } else if (!m && ['arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) {
       const step = (snapOn ? 12 : 1) * (e.shiftKey ? 5 : 1),
         dx = k == 'arrowleft' ? -step : k == 'arrowright' ? step : 0,
         dy = k == 'arrowup' ? -step : k == 'arrowdown' ? step : 0;
@@ -5283,7 +5302,6 @@
     selN = new Set();
     selW = null;
     pend = null;
-    transformMode = false;
     T0 = 0;
     reindex();
   }
