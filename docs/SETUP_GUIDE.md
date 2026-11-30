@@ -194,6 +194,7 @@ Open `/admin/` (or the avatar menu in the app, then **Admin panel**). See [ADMIN
 | Change AI provider, model or key | Settings → AI provider |
 | Limit how much each person can use the AI | Settings (everyone) or Users → Edit (one person) |
 | Stop strangers creating accounts | Settings → Accounts, untick "Anyone can create an account" |
+| Set up verification and password recovery | Settings → Email verification & password reset; configure Resend and a verified sender first |
 | Check that everything is configured | System |
 
 AI provider options:

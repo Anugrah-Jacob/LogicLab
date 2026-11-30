@@ -116,7 +116,7 @@
         }
       ]
     </script>
-    <link rel="stylesheet" href="css/app.css?v=a83e2325c702" />
+    <link rel="stylesheet" href="css/app.css?v=50e3dd76d329" />
   </head>
   <body>
     <svg width="0" height="0" style="position: absolute" aria-hidden="true" focusable="false">
@@ -290,9 +290,10 @@
         ><button id="pwr" class="pw on" title="Main power: switch the whole circuit on or off" aria-label="Power ON">
           <svg class="ui-icon" aria-hidden="true"><use href="#icon-power" /></svg><span>ON</span></button
         ><button id="rst" title="Reset: restart the circuit and the waveform from zero">↺ Reset</button
-        ><button id="sim" class="gh" title="Pause or resume the simulation">❚❚ Pause</button
+        ><button id="sim" class="gh" title="Pause or resume the simulation">
+          <span class="sim-icon" aria-hidden="true">❚❚</span> <span class="sim-label">Pause</span></button
         ><button id="aib" class="gh" title="LogicLab AI">✦ AI</button
-        ><button id="hm2" class="gh" title="Home: projects and templates">⌂ Home</button
+        ><button id="hm2" class="gh" title="Open the project workspace" aria-controls="wl" aria-pressed="false">⌂ Workspace</button
         ><span class="dd"
           ><button id="mo" title="More" aria-label="More">⋮</button>
           <div id="mm" hidden>
@@ -461,8 +462,21 @@
         <h3>Simplify selected circuit</h3>
         <label>Symbol name <input id="symname" maxlength="40" required /></label>
         <div class="sym-counts">
-          <label>Input pins <input id="symin" type="number" min="0" max="16" value="0" /></label>
-          <label>Output pins <input id="symout" type="number" min="0" max="16" value="1" /></label>
+          <label
+            >Symbol style
+            <select id="symtype">
+              <option value="generic">Generic block</option>
+              <option value="mux">Multiplexer (MUX)</option>
+              <option value="demux">Demultiplexer (DEMUX)</option>
+              <option value="decoder">Decoder</option>
+              <option value="encoder">Encoder</option>
+              <option value="register">Register</option>
+              <option value="flipflop">Flip-flop</option>
+              <option value="counter">Counter</option>
+            </select>
+          </label>
+          <label>Input pins <input id="symin" type="number" min="0" max="64" value="0" /></label>
+          <label>Output pins <input id="symout" type="number" min="0" max="64" value="1" /></label>
           <label
             >Pin arrangement
             <select id="symlayout">
@@ -471,6 +485,8 @@
             </select>
           </label>
         </div>
+        <button type="button" class="btn sm" id="symauto">Auto-map external inputs and outputs</button>
+        <p class="mu">Select a pin mapping and edit its label. Clock pins are detected and shown with an edge marker.</p>
         <div id="symmap"></div>
         <label class="sym-favorite"><input id="symfav" type="checkbox" checked /> Save this symbol in Favorites</label>
         <div class="ex-actions">
@@ -497,7 +513,7 @@
       </form>
     </dialog>
     <div id="wl">
-      <aside>
+      <aside aria-label="Workspace navigation">
         <div class="lgo">
           <svg class="mk" aria-hidden="true"><use href="#ll-mark" /></svg>
           <div>
@@ -768,8 +784,15 @@
         <label class="ai-mode"
           >Mode
           <select id="aimode" aria-label="AI assistant mode">
-            <option value="overwrite" selected>Overwrite circuit</option>
+            <option value="auto" selected>Automatic</option>
+            <option value="conversation">Conversation</option>
+            <option value="build">Build circuit</option>
+            <option value="overwrite">Overwrite circuit</option>
             <option value="append">Append / add</option>
+            <option value="expression">Boolean expression</option>
+            <option value="explain">Explain circuit</option>
+            <option value="test">Test circuit</option>
+            <option value="debug">Debug circuit</option>
             <option value="read">Read only</option>
           </select>
         </label>
@@ -779,15 +802,16 @@
     </aside>
     <div id="toasts" aria-live="polite"></div>
     <nav id="bn">
-      <button data-n="templates"><span>▦</span>Templates</button><button data-n="pal"><span>◁▷</span>Components</button
+      <button data-n="workspace" title="Open Workspace"><span>⌂</span>Workspace</button
+      ><button data-n="templates"><span>▦</span>Templates</button><button data-n="pal"><span>◁▷</span>Components</button
       ><button data-n="ai" class="fab" aria-label="LogicLab AI">✦</button><button data-n="wave"><span>∿</span>Waveform</button
       ><button data-n="side"><span>⋯</span>More</button>
     </nav>
-    <script defer src="js/config.js?v=a83e2325c702"></script>
-    <script defer src="js/examples.js?v=a83e2325c702"></script>
-    <script defer src="js/ads.js?v=a83e2325c702"></script>
-    <script defer src="js/app.js?v=a83e2325c702"></script>
-    <script defer src="js/merge.js?v=a83e2325c702"></script>
-    <script defer src="js/collab.js?v=a83e2325c702"></script>
+    <script defer src="js/config.js?v=50e3dd76d329"></script>
+    <script defer src="js/examples.js?v=50e3dd76d329"></script>
+    <script defer src="js/ads.js?v=50e3dd76d329"></script>
+    <script defer src="js/app.js?v=50e3dd76d329"></script>
+    <script defer src="js/merge.js?v=50e3dd76d329"></script>
+    <script defer src="js/collab.js?v=50e3dd76d329"></script>
   </body>
 </html>

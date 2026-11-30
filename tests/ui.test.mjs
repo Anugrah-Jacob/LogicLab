@@ -26,6 +26,8 @@ const parts = () => pg.evaluate(() => LogicLab.parts());
 /* ---- welcome screen ---- */
 await test('welcome screen shows the headline, templates, recents area and FAQ', async () => {
   ok(await pg.isVisible('#wl'), 'welcome visible');
+  eq(await pg.locator('#hm2').innerText(), '⌂ Workspace');
+  eq(await pg.locator('#hm2').getAttribute('aria-pressed'), 'true');
   eq(
     await pg.evaluate(() => getComputedStyle(document.body).overflow),
     'hidden',
@@ -40,6 +42,27 @@ await test('welcome screen shows the headline, templates, recents area and FAQ',
   eq(await pg.locator('.github-link use').getAttribute('href'), '#icon-github');
   eq(await pg.locator('.github-link').getAttribute('target'), '_blank');
   eq(await pg.locator('.github-link').getAttribute('rel'), 'noopener noreferrer');
+});
+await test('workspace is a separate tab reachable from the unchanged editor', async () => {
+  const workspaceContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const p = await workspaceContext.newPage();
+  try {
+    await p.goto(url);
+    await p.waitForFunction(() => window.LogicLab);
+    await p.click('#wn2');
+    ok(!(await p.isVisible('#wl')), 'new project opens the editor');
+    eq(await p.locator('#hm2').getAttribute('aria-pressed'), 'false');
+    await p.click('#hm2');
+    ok(await p.isVisible('#wl'), 'Workspace tab opens the workspace');
+    eq(await p.locator('#hm2').getAttribute('aria-pressed'), 'true');
+    await p.click('#wl .nv[data-s="wrc"]');
+    ok(await p.locator('#wl .nv[data-s="wrc"]').evaluate((button) => button.classList.contains('on')));
+    await p.click('#wn');
+    ok(!(await p.isVisible('#wl')), 'starting a project returns to the editor');
+    eq(await p.locator('#hm2').getAttribute('aria-pressed'), 'false');
+  } finally {
+    await workspaceContext.close();
+  }
 });
 await test('template thumbnails load', async () => {
   await pg.evaluate(() => document.querySelectorAll('.tc img').forEach((i) => (i.loading = 'eager')));
@@ -517,15 +540,21 @@ await test('Simplify creates a mapped symbol and Favorites insert independent co
   await pg.mouse.click(box.x + point.x, box.y + point.y, { button: 'right' });
   await pg.locator('#cm > .cm-item > button').filter({ hasText: 'Organize' }).hover();
   await pg.locator('#cm button').filter({ hasText: 'Simplify selected circuit' }).click();
+  eq(await pg.inputValue('#symin'), '2', 'auto-map exposes source and unconnected external inputs');
+  eq(await pg.inputValue('#symout'), '1', 'auto-map exposes the circuit output');
+  eq(await pg.locator('#symmap .sym-map-row').count(), 3, 'all detected boundary pins are mapped');
+  await pg.fill('#symin', '1');
   await pg.fill('#symname', 'Tiny controller');
-  await pg.locator('#symmap select').nth(0).selectOption({ label: 'U1 · Input 1' });
-  await pg.locator('#symmap select').nth(1).selectOption({ label: 'U2 · Output 1' });
+  await pg.locator('#symmap select').nth(0).selectOption({ label: 'U1 · input · Input 1' });
+  await pg.locator('#symmap select').nth(1).selectOption({ label: 'U2 · output · Output 1' });
   await pg.click('#symcreate');
   const symbol = await pg.evaluate(() => LogicLab.exportProject().notes.find((n) => n.t === 'symbol'));
   ok(symbol, 'the selected circuit should have a symbol overlay');
   eq(symbol.s, 'Tiny controller');
   eq(symbol.inputMap.length, 1);
   eq(symbol.outputMap.length, 1);
+  eq(symbol.inputMap[0].direction, 'input');
+  eq(symbol.outputMap[0].direction, 'output');
   await pg.evaluate(() => {
     LogicLab.setInput('A', 1);
     LogicLab.step(2);
@@ -545,6 +574,17 @@ await test('Simplify creates a mapped symbol and Favorites insert independent co
     };
   });
   await pg.mouse.click(box.x + symbolCenter.x, box.y + symbolCenter.y, { button: 'right' });
+  await pg.locator('#cm button').filter({ hasText: 'Edit pin mapping / symbol style' }).click();
+  ok(await pg.locator('#symdlg').isVisible(), 'right-click opens the symbol mapping editor');
+  await pg.selectOption('#symtype', 'mux');
+  await pg.fill('#symmap .sym-map-row input[type=text]', 'A');
+  await pg.check('#symmap .sym-map-row input[type=checkbox]');
+  await pg.click('#symcreate');
+  const edited = await pg.evaluate(() => LogicLab.exportProject().notes.find((n) => n.t === 'symbol'));
+  eq(edited.symbolType, 'mux', 'symbol style is saved');
+  eq(edited.inputMap[0].label, 'A', 'pin labels can be remapped');
+  eq(edited.inputMap[0].activeLow, true, 'active-low pin configuration is saved');
+  await pg.mouse.click(box.x + symbolCenter.x, box.y + symbolCenter.y, { button: 'right' });
   await pg.locator('#cm button').filter({ hasText: 'Save symbol to Favorites' }).click();
   eq(await pg.locator('#pal .fav-insert').count(), 1, 'context save updates the existing favorite by name');
   await pg.locator('#pal .fav-insert').click();
@@ -553,6 +593,57 @@ await test('Simplify creates a mapped symbol and Favorites insert independent co
   eq(doc.wires.length, 6, 'favorite insertion clones internal wiring');
   eq(doc.notes.filter((n) => n.t === 'symbol').length, 2, 'favorite insertion includes the symbol overlay');
   eq(doc.groups.length, 2, 'each symbol and its circuit are grouped');
+});
+await test('Simplify auto-maps clock inputs with an edge marker', async () => {
+  await pg.evaluate(() =>
+    LogicLab.build({
+      parts: [
+        { id: 'CLK1', type: 'CLK' },
+        { id: 'U1', type: 'PISO' }
+      ],
+      wires: [{ from: 'CLK1.0', to: 'U1.5' }]
+    })
+  );
+  await pg.keyboard.press('Control+a');
+  const box = await pg.locator('#cv').boundingBox();
+  const point = await pg.evaluate(() => {
+    const node = LogicLab.exportProject().nodes.find((item) => item.name === 'CLK1'),
+      view = LogicLabHost.view().v;
+    return { x: view.x + (node.x + 20) * view.s, y: view.y + (node.y + 22) * view.s };
+  });
+  await pg.mouse.click(box.x + point.x, box.y + point.y, { button: 'right' });
+  await pg.locator('#cm > .cm-item > button').filter({ hasText: 'Organize' }).hover();
+  await pg.locator('#cm button').filter({ hasText: 'Simplify selected circuit' }).click();
+  const mappings = await pg.evaluate(() => {
+    const dialog = document.querySelector('#symmap');
+    return {
+      inputCount: document.querySelector('#symin').value,
+      outputCount: document.querySelector('#symout').value,
+      rows: [...dialog.querySelectorAll('.sym-map-row')].map((row) => ({
+        kind: row.dataset.kind,
+        label: row.querySelector('input[type=text]').value,
+        mapped: row.querySelector('select').selectedOptions[0].textContent
+      }))
+    };
+  });
+  eq(mappings.inputCount, '6', 'clock source and every unconnected register input become interface inputs');
+  ok(
+    mappings.rows.some((row) => row.label === '>' && row.mapped.includes('CLK1 · output')),
+    'clock mapping is auto-detected'
+  );
+  await pg.fill('#symname', 'Clocked register');
+  await pg.click('#symcreate');
+  const symbol = await pg.evaluate(() => LogicLab.exportProject().notes.find((note) => note.t === 'symbol'));
+  eq(
+    symbol.inputMap.find((port) => port.label === 'LD').kind,
+    'enable',
+    'existing load-enable pin is mapped as enable'
+  );
+  eq(
+    symbol.inputMap.find((port) => port.label === '>').kind,
+    'clock',
+    'clock pin is stored with its edge type'
+  );
 });
 await test('gate context menu replaces a gate with mapped connections', async () => {
   await pg.evaluate(() =>
@@ -1771,6 +1862,9 @@ await test('phone layout has no sideways scrolling and a working bottom navigati
     }),
     'Templates navigation opens at the template gallery'
   );
+  await p.click('#bn [data-n=workspace]');
+  ok(await p.isVisible('#wl'), 'Workspace navigation opens the workspace tab');
+  ok(await p.locator('#bn [data-n=workspace]').evaluate((button) => button.classList.contains('on')));
   await p.click('#wn');
   await p.click('#bn [data-n=pal]');
   ok(await p.evaluate(() => document.body.classList.contains('sh-pal')), 'components sheet opens');

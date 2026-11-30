@@ -25,6 +25,7 @@ import {
   aiReady
 } from './settings.js';
 import { testProvider } from './ai.js';
+import { emailKeyHint, resolveResendKey, saveResendKey } from './email.js';
 
 const DAY = 864e5;
 const isoDay = (t) => new Date(t).toISOString().slice(0, 10);
@@ -280,13 +281,15 @@ export async function updateUser(request, env, me, id) {
 export async function setPassword(request, env, id) {
   const { password } = await readJson(request);
   if (!validPassword(password)) return fail(400, 'Password must be 8 to 128 characters.');
-  const r = await env.DB.prepare('UPDATE users SET pass=? WHERE id=?')
-    .bind(await makePasswordRecord(password), id)
-    .run();
-  if (!r.meta.changes) return fail(404, 'User not found.');
-  await env.DB.prepare("DELETE FROM attempts WHERE k=(SELECT 'login:' || email FROM users WHERE id=?)")
-    .bind(id)
-    .run();
+  const [updated] = await env.DB.batch([
+    env.DB.prepare('UPDATE users SET pass=?,auth_version=auth_version+1 WHERE id=?').bind(
+      await makePasswordRecord(password),
+      id
+    ),
+    env.DB.prepare('DELETE FROM auth_tokens WHERE user_id=?').bind(id),
+    env.DB.prepare("DELETE FROM attempts WHERE k=(SELECT 'login:' || email FROM users WHERE id=?)").bind(id)
+  ]);
+  if (!updated.meta.changes) return fail(404, 'User not found.');
   return json({ ok: true });
 }
 
@@ -299,6 +302,7 @@ export async function deleteUser(env, me, id) {
   await env.DB.batch([
     env.DB.prepare('DELETE FROM projects WHERE uid=?').bind(id),
     env.DB.prepare('DELETE FROM usage WHERE uid=?').bind(id),
+    env.DB.prepare('DELETE FROM auth_tokens WHERE user_id=?').bind(id),
     env.DB.prepare('DELETE FROM users WHERE id=?').bind(id)
   ]);
   try {
@@ -355,6 +359,7 @@ export async function getSettings(env) {
     geminiKeyBlob: s.geminiKeyBlob,
     providerKeyBlobs: s.providerKeyBlobs
   });
+  const resendKey = await resolveResendKey(env, s);
   const providers = Object.fromEntries(
     await Promise.all(
       Object.entries(PROVIDERS).map(async ([id, p]) => [
@@ -403,6 +408,11 @@ export async function getSettings(env) {
     dailyLimit: s.dailyLimit,
     aiEnabled: s.aiEnabled,
     signupsOpen: s.signupsOpen,
+    emailVerification: s.emailVerification,
+    emailFrom: s.emailFrom,
+    hasResendKey: !!resendKey,
+    hasSavedResendKey: !!s.resendKeyBlob,
+    resendKeyHint: emailKeyHint(resendKey),
     providers
   });
 }
@@ -410,6 +420,23 @@ export async function getSettings(env) {
 export async function putSettings(request, env) {
   const b = await readJson(request);
   const currentSettings = await loadSettings(env);
+  const emailFrom = typeof b.emailFrom === 'string' ? b.emailFrom.trim() : currentSettings.emailFrom;
+  const resendKey = typeof b.resendKey === 'string' ? b.resendKey.trim() : '';
+  if (typeof b.emailFrom === 'string' && emailFrom && !validEmail(emailFrom))
+    return fail(400, 'Enter a valid sender email address.');
+  const keyAvailable =
+    b.clearResendKey === true
+      ? !!env.RESEND_API_KEY
+      : !!resendKey || !!(await resolveResendKey(env, currentSettings));
+  const emailVerification =
+    typeof b.emailVerification === 'boolean' ? b.emailVerification : currentSettings.emailVerification;
+  if (emailVerification && (!keyAvailable || !validEmail(emailFrom)))
+    return fail(400, 'Configure a Resend API key and a valid sender email before enabling verification.');
+  if (typeof b.emailFrom === 'string') await saveSetting(env, 'email_from', emailFrom);
+  if (resendKey) await saveResendKey(env, resendKey);
+  if (b.clearResendKey === true) await saveResendKey(env, '');
+  if (typeof b.emailVerification === 'boolean')
+    await saveSetting(env, 'email_verification', b.emailVerification ? 1 : 0);
   const currentProvider = currentSettings.provider;
   const nextProvider = b.provider === undefined ? currentProvider : b.provider;
   if (b.provider !== undefined) {

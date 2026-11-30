@@ -586,8 +586,8 @@ await test('owner: Share button opens the popover; choosing "can edit" creates t
         { id: 'y', type: 'LED', name: 'Y' }
       ],
       wires: [
-        ['a', 'g'],
-        ['g', 'y']
+        { from: 'a.0', to: 'g.0' },
+        { from: 'g.0', to: 'y.0' }
       ]
     })
   );
@@ -595,7 +595,7 @@ await test('owner: Share button opens the popover; choosing "can edit" creates t
   await O.page.evaluate(() => LogicLabHost.syncNow());
   await O.page.click('#cb-share');
   ok(await O.page.isVisible('#cb-pop'), 'popover visible');
-  ok((await O.page.innerText('#cb-pop')).includes('Only you can access'), 'starts private');
+  ok((await O.page.innerText('#cb-pop')).includes('Only invited people can join'), 'starts private');
   await O.page.click('#cb-acc');
   const menu = await O.page.innerText('#cb-mn');
   ok(
@@ -629,18 +629,9 @@ await test('owner: Share button opens the popover; choosing "can edit" creates t
   await O.page.click('[data-remove="collaborator@example.com"]');
   await O.page.waitForSelector('[data-remove="collaborator@example.com"]', { state: 'detached' });
 });
-await test('the share panel can enable and remove password protection on a collaboration link', async () => {
-  await O.page.fill('#cb-link-pw', 'safe link password');
-  await O.page.click('#cb-save-pw');
-  await O.page.waitForFunction(() =>
-    document.querySelector('#cb-pop').innerText.includes('Password protection is on')
-  );
-  ok(await O.page.locator('#cb-clear-pw').isVisible());
-  await O.page.click('#cb-clear-pw');
-  await O.page.waitForFunction(() =>
-    document.querySelector('#cb-pop').innerText.includes('Password protection removed')
-  );
-  ok(!(await O.page.locator('#cb-clear-pw').count()));
+await test('the share panel has no password or chat controls', async () => {
+  eq(await O.page.locator('#cb-link-pw, #cb-save-pw, #cb-clear-pw').count(), 0);
+  eq(await O.page.locator('#cb-r-chat, #cb-r-mic, #cb-cht, #cb-mic').count(), 0);
 });
 const joinAs = async (key, name) => {
   const c = await open();
@@ -802,69 +793,9 @@ await test('push button: output is 1 only while held, and everyone sees it', asy
   );
   eq((await info(O)).val, 0, 'released');
 });
-await test('chat reaches everyone, including the view-only guest', async () => {
-  await O.page.click('#cb-cht');
-  await O.page.fill('#cb-ci', 'hello team');
-  await O.page.press('#cb-ci', 'Enter');
-  await V.page.waitForFunction(
-    () => LogicLabCollab.session().chat.some((m) => m.text === 'hello team'),
-    null,
-    { timeout: 8000 }
-  );
-  await E.page.waitForFunction(
-    () => LogicLabCollab.session().chat.some((m) => m.text === 'hello team'),
-    null,
-    { timeout: 8000 }
-  );
-  ok((await V.page.innerText('#cb-bar')).length >= 0);
-  await V.page.click('#cb-cht');
-  ok((await V.page.innerText('#cb-chat')).includes('hello team'));
-  await V.page.fill('#cb-ci', '<img src=x onerror=alert(1)>');
-  await V.page.press('#cb-ci', 'Enter');
-  await O.page.waitForFunction(() => LogicLabCollab.session().chat.length === 2, null, { timeout: 8000 });
-  eq(
-    await O.page.evaluate(() => document.querySelectorAll('#cb-chat img').length),
-    0,
-    'chat text is escaped'
-  );
-});
-await test('voice: turning the microphone on sends audio to the others (fake device)', async () => {
-  await O.page.click('#cb-mic');
-  await O.page.waitForFunction(() => LogicLabCollab.session().mic, null, { timeout: 8000 });
-  await V.page
-    .waitForFunction(
-      () =>
-        [...LogicLabCollab.session().pcs.values()].some(
-          (c) => c.audio && c.audio.srcObject && c.audio.srcObject.getAudioTracks().length
-        ),
-      null,
-      { timeout: 10000 }
-    )
-    .catch(async (e) => {
-      console.log(
-        'DIAG',
-        JSON.stringify(
-          await V.page.evaluate(() =>
-            [...LogicLabCollab.session().pcs.values()].map((c) => ({
-              id: c.id,
-              st: c.state,
-              pc: c.pc.connectionState,
-              audio: !!c.audio,
-              tr: c.pc
-                .getTransceivers()
-                .map((t) => [
-                  t.direction,
-                  t.currentDirection,
-                  t.receiver.track && t.receiver.track.readyState
-                ])
-            }))
-          )
-        )
-      );
-      throw e;
-    });
-  await O.page.click('#cb-mic');
-  eq(await O.page.evaluate(() => !!LogicLabCollab.session().mic), false);
+await test('chat and voice controls are removed from collaboration', async () => {
+  eq(await O.page.locator('#cb-cht, #cb-mic, #cb-r-chat, #cb-r-mic').count(), 0);
+  eq(await V.page.locator('#cb-cht, #cb-mic, #cb-r-chat, #cb-r-mic').count(), 0);
 });
 await test('a late joiner receives the current circuit from a peer (not only the last saved one)', async () => {
   await O.page.evaluate(() =>

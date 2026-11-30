@@ -49,7 +49,10 @@ export async function loadSettings(env) {
     ),
     dailyLimit: Number(raw.ai_daily_limit) || Number(env.AI_DAILY_LIMIT) || 60,
     aiEnabled: raw.ai_enabled !== '0',
-    signupsOpen: raw.signups_open !== '0'
+    signupsOpen: raw.signups_open !== '0',
+    emailVerification: raw.email_verification === '1',
+    emailFrom: raw.email_from || '',
+    resendKeyBlob: raw.resend_key || ''
   };
 }
 

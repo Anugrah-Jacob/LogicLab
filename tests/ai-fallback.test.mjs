@@ -163,7 +163,7 @@ await test('AI falls back from Groq to Gemini and restores recovered Groq', asyn
   eq(calls.at(-1).body.max_tokens, 32768, 'Gemini can return large circuit analysis results');
 });
 
-await test('structured request returns tool/chat and exposes only expression actions', async () => {
+await test('structured request returns tool/chat and exposes a full circuit builder', async () => {
   const before = calls.length;
   const invalid = await askExpression('A AND B', { extra_context: 'project data' });
   eq(invalid.status, 400, 'structured mode rejects fields outside the defined schema');
@@ -187,9 +187,21 @@ await test('structured request returns tool/chat and exposes only expression act
   ok(system.includes('Project explanation'), 'project context is included');
   ok(system.includes('append mode'), 'the system explains append behavior');
   eq(request.tools.length, 1, 'expression mode exposes only circuit construction');
-  eq(request.tools[0].function.name, 'apply_expression');
-  eq(request.tools[0].function.parameters.required, ['expression', 'mode']);
-  eq(request.tools[0].function.parameters.properties.mode.enum, ['overwrite', 'append']);
+  eq(request.tools[0].function.name, 'build_circuit');
+  eq(request.tools[0].function.parameters.required, ['parts', 'wires', 'replace']);
+  ok(system.includes('complete, explicitly wired netlist'), 'the model is instructed to build full circuits');
+  ok(system.includes('truth table'), 'the model is instructed to use the computed test context');
+
+  const automatic = await ask('auto');
+  eq(automatic.status, 200);
+  eq(calls.at(-1).body.tools[0].function.name, 'build_circuit');
+  ok(
+    calls.at(-1).body.messages[0].content.includes('infer whether the user wants'),
+    'automatic mode infers the requested task'
+  );
+  const testMode = await ask('test');
+  eq(testMode.status, 200);
+  eq(calls.at(-1).body.tools, undefined, 'test mode cannot modify the circuit');
 });
 
 globalThis.fetch = nativeFetch;

@@ -56,6 +56,77 @@ await test('login works, wrong passwords are refused and throttled', async () =>
     'locked out even with the right password'
   );
 });
+await test('verification and password reset use expiring one-time email tokens', async () => {
+  const { env } = app;
+  await env.DB.prepare(
+    "INSERT INTO settings(k,v) VALUES('email_verification','1'),('email_from','noreply@example.com')"
+  ).run();
+  env.RESEND_API_KEY = 'test-resend-key';
+  const nativeFetch = globalThis.fetch;
+  const sent = [];
+  globalThis.fetch = async (input, init) => {
+    if (String(input) === 'https://api.resend.com/emails') {
+      sent.push(JSON.parse(init.body));
+      return Response.json({ id: 'test-message' });
+    }
+    return nativeFetch(input, init);
+  };
+  try {
+    const verificationEmail = 'verify' + Date.now() + '@example.com';
+    const signup = await post('/auth/signup', {
+      name: 'Verified User',
+      email: verificationEmail,
+      password: 'correct horse 9'
+    });
+    eq(signup.status, 200);
+    eq((await signup.json()).verificationRequired, true);
+    eq((await post('/auth/login', { email: verificationEmail, password: 'correct horse 9' })).status, 403);
+    const verificationLink = new URL(sent.at(-1).text.match(/https?:\/\/\S+/)[0]);
+    const verificationToken = verificationLink.searchParams.get('verify');
+    const verified = await post('/auth/verify', { token: verificationToken });
+    eq(verified.status, 200);
+    const verifiedCookie = verified.headers.get('set-cookie').split(';')[0];
+    eq(
+      (await (await fetch(BASE + 'api/me', { headers: { cookie: verifiedCookie } })).json()).user.email,
+      verificationEmail
+    );
+    eq((await post('/auth/verify', { token: verificationToken })).status, 400);
+
+    const beforeForgot = sent.length;
+    const missingForgot = await post('/auth/forgot-password', {
+      email: 'unknown' + Date.now() + '@example.com'
+    });
+    const existingForgot = await post('/auth/forgot-password', { email: verificationEmail });
+    eq(existingForgot.status, missingForgot.status);
+    eq(await existingForgot.json(), await missingForgot.json());
+    eq(sent.length, beforeForgot + 1);
+    const resetLink = new URL(sent.at(-1).text.match(/https?:\/\/\S+/)[0]);
+    const resetToken = resetLink.searchParams.get('reset');
+    const reset = await post('/auth/reset-password', {
+      token: resetToken,
+      password: 'new correct horse 9'
+    });
+    eq(reset.status, 200);
+    const resetCookie = reset.headers.get('set-cookie').split(';')[0];
+    eq((await (await fetch(BASE + 'api/me', { headers: { cookie: verifiedCookie } })).json()).user, null);
+    eq(
+      (await (await fetch(BASE + 'api/me', { headers: { cookie: resetCookie } })).json()).user.email,
+      verificationEmail
+    );
+    eq(
+      (await post('/auth/reset-password', { token: resetToken, password: 'another password 9' })).status,
+      400
+    );
+    eq((await post('/auth/login', { email: verificationEmail, password: 'correct horse 9' })).status, 401);
+    eq(
+      (await post('/auth/login', { email: verificationEmail, password: 'new correct horse 9' })).status,
+      200
+    );
+  } finally {
+    globalThis.fetch = nativeFetch;
+    await env.DB.prepare("UPDATE settings SET v='0' WHERE k='email_verification'").run();
+  }
+});
 await test('/api/me, session tampering and cross-site requests', async () => {
   eq((await (await fetch(BASE + 'api/me')).json()).user, null);
   eq((await (await fetch(BASE + 'api/me', { headers: { cookie } })).json()).user.email, email.toLowerCase());
@@ -120,7 +191,27 @@ await page.route('**/api/ai', (route) => {
   route.fulfill({
     status: 200,
     contentType: 'application/json',
-    body: JSON.stringify({ tool: { expression: 'A^B', mode: body.mode }, chat: 'Verified.' })
+    body: JSON.stringify({
+      tool: {
+        type: 'build_circuit',
+        mode: 'overwrite',
+        input: {
+          replace: true,
+          parts: [
+            { id: 'a', type: 'IN', name: 'A' },
+            { id: 'b', type: 'IN', name: 'B' },
+            { id: 'xor', type: 'XOR', name: 'XOR' },
+            { id: 'y', type: 'LED', name: 'Y' }
+          ],
+          wires: [
+            { from: 'a.0', to: 'xor.0' },
+            { from: 'b.0', to: 'xor.1' },
+            { from: 'xor.0', to: 'y.0' }
+          ]
+        }
+      },
+      chat: 'Verified.'
+    })
   });
 });
 await page.goto(BASE);
@@ -187,10 +278,11 @@ await test('the AI agent builds a circuit, checks it, and answers', async () => 
     'project_explanation',
     'project_name'
   ]);
-  eq(calls[0].mode, 'overwrite');
+  eq(calls[0].mode, 'auto');
   eq(calls[0].expression, '');
   const text = await page.locator('#am').innerText();
   ok(text.includes('Verified.'));
+  ok(text.includes('4 truth-table row(s)'), 'the browser verifies the actual built circuit locally');
   eq(await page.locator('#am .bb.a').count(), 1, 'tool steps collapse into the final assistant message');
   await page.evaluate(() => LogicLabHost.syncNow());
 });
@@ -199,6 +291,21 @@ await test('the session survives a reload and the project list shows the synced 
   await page.waitForFunction(() => window.LogicLab);
   await page.waitForFunction(() => document.querySelector('#wav').textContent === 'AJ');
   eq(await page.locator('.rr[data-id]').count(), 1);
+});
+await test('forgot-password is reachable from sign-in and returns the privacy-safe confirmation', async () => {
+  await page.click('#wav');
+  await page.click('#lo');
+  await page.waitForFunction(() => document.querySelector('#wav').textContent === 'Sign in');
+  await page.click('#wav');
+  await page.click('#asw [data-auth-action="forgot"]');
+  eq(await page.locator('#at').innerText(), 'Forgot password');
+  eq(await page.locator('[name=password]').isVisible(), false);
+  await page.fill('[name=email]', 'unknown' + Date.now() + '@example.com');
+  await page.click('#asb');
+  await page.waitForFunction(() =>
+    document.querySelector('#authmsg').textContent.includes('If an account exists')
+  );
+  eq(await page.locator('#aerr').isVisible(), false);
 });
 await test('the app opens offline after the first visit (service worker)', async () => {
   const ctx2 = await browser.newContext({ viewport: { width: 1280, height: 800 } });

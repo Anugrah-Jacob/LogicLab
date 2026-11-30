@@ -5,7 +5,17 @@
 // for WebRTC relays (see docs/COLLABORATION.md).
 import { json, fail } from '../../server/util.js';
 import { loadSettings, aiReady } from '../../server/settings.js';
-import { getAuth, signup, login, logout, publicUser } from '../../server/auth.js';
+import {
+  getAuth,
+  signup,
+  login,
+  logout,
+  publicUser,
+  resendVerification,
+  verifyEmail,
+  forgotPassword,
+  resetPassword
+} from '../../server/auth.js';
 import { listProjects, getProject, putProject, deleteProject, PROJECT_ID } from '../../server/projects.js';
 import { aiHandler } from '../../server/ai.js';
 import { handleAdmin, claimStatus, claimAdmin } from '../../server/admin.js';
@@ -29,7 +39,13 @@ export async function onRequest({ request, env, params }) {
 
     const settings = await loadSettings(env);
     if (path === '/auth/signup' && method === 'POST') return await signup(request, env, settings);
-    if (path === '/auth/login' && method === 'POST') return await login(request, env);
+    if (path === '/auth/login' && method === 'POST') return await login(request, env, settings);
+    if (path === '/auth/resend-verification' && method === 'POST')
+      return await resendVerification(request, env, settings);
+    if (path === '/auth/verify' && method === 'POST') return await verifyEmail(request, env);
+    if (path === '/auth/forgot-password' && method === 'POST')
+      return await forgotPassword(request, env, settings);
+    if (path === '/auth/reset-password' && method === 'POST') return await resetPassword(request, env);
     if (path === '/auth/logout' && method === 'POST') return logout();
 
     const me = await getAuth(env, request);

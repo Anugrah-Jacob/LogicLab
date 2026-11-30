@@ -137,11 +137,17 @@
     };
   }
   function symbolMappedPoint(n, pin, output) {
-    const field = output ? 'outputMap' : 'inputMap';
     for (const note of notes) {
       if (note.t != 'symbol') continue;
-      const i = (note[field] || []).findIndex((m) => m.node == n.id && m.pin == pin);
-      if (i >= 0) return symbolPort(note, !output, i);
+      for (const [logicalInput, field] of [
+        [true, 'inputMap'],
+        [false, 'outputMap']
+      ]) {
+        const index = (note[field] || []).findIndex(
+          (m) => m.node == n.id && m.pin == pin && (m.direction === 'output') === output
+        );
+        if (index >= 0) return symbolPort(note, logicalInput, index);
+      }
     }
     return null;
   }
@@ -3624,7 +3630,13 @@
         for (let i = 0; i < list.length; i++) {
           const q = symbolPort(note, input, i);
           const n = idm.get(list[i].node);
-          if (n) consider(n, list[i].pin, Number(!input), q);
+          if (n)
+            consider(
+              n,
+              list[i].pin,
+              Number(list[i].direction === 'output' || (!list[i].direction && !input)),
+              q
+            );
         }
       }
     }
@@ -3914,24 +3926,87 @@
     changed();
     document.body.classList.remove('sh-pal');
   }
-  let simplifyIds = [];
+  let simplifyIds = [],
+    symEditingId = null,
+    symDraft = { inputMap: [], outputMap: [] };
   function simplifyOptions(ids) {
     return ids.map((id) => idm.get(id)).filter(Boolean);
   }
+  const SYMBOL_TYPES = {
+    generic: 'Custom circuit',
+    mux: 'MUX',
+    demux: 'DEMUX',
+    decoder: 'DECODER',
+    encoder: 'ENCODER',
+    register: 'REGISTER',
+    flipflop: 'FLIP-FLOP',
+    counter: 'COUNTER'
+  };
+  function defaultSymbolPin(node, pin, input) {
+    const raw = (input ? DEF[node.type]?.ins : DEF[node.type]?.outs)?.[pin] || '',
+      clock = node.type === 'CLK' || raw === '>';
+    return {
+      node: node.id,
+      pin,
+      direction: input ? 'input' : 'output',
+      label:
+        node.type === 'CLK'
+          ? '>'
+          : node.type === 'IN'
+            ? node.name || 'IN'
+            : node.type === 'LED' || node.type === 'METER'
+              ? node.name || 'OUT'
+              : raw || (input ? 'IN' : 'OUT') + (pin + 1),
+      kind: clock ? 'clock' : /^(EN|E|CE|ENABLE|LD|LOAD|T)$/i.test(raw) ? 'enable' : '',
+      activeLow: /[̅̄]|^!/.test(raw)
+    };
+  }
+  function autoSymbolMaps(selected) {
+    const ids = new Set(selected.map((node) => node.id)),
+      inputMap = [],
+      outputMap = [],
+      pushUnique = (list, port) => {
+        if (!list.some((item) => item.node == port.node && item.pin == port.pin)) list.push(port);
+      };
+    selected.forEach((node) => {
+      if (node.type === 'IN' || node.type === 'CLK') pushUnique(inputMap, defaultSymbolPin(node, 0, false));
+      for (let pin = 0; pin < nI(node); pin++) {
+        const incoming = wires.filter((wire) => wire.b == node.id && wire.bp == pin),
+          hasInternal = incoming.some((wire) => ids.has(wire.a)),
+          hasExternal = incoming.some((wire) => !ids.has(wire.a)),
+          sink = ['LED', 'METER', 'SEG7'].includes(node.type);
+        if (sink) {
+          pushUnique(outputMap, defaultSymbolPin(node, pin, true));
+        } else if (!hasInternal || hasExternal) {
+          pushUnique(inputMap, defaultSymbolPin(node, pin, true));
+        }
+      }
+      if (node.type === 'IN' || node.type === 'CLK') return;
+      for (let pin = 0; pin < nO(node); pin++) {
+        const outgoing = wires.filter((wire) => wire.a == node.id && wire.ap == pin),
+          hasInternal = outgoing.some((wire) => ids.has(wire.b)),
+          hasExternal = outgoing.some((wire) => !ids.has(wire.b));
+        if (!hasInternal || hasExternal) pushUnique(outputMap, defaultSymbolPin(node, pin, false));
+      }
+    });
+    return { inputMap, outputMap };
+  }
   function updateSymbolMappingForm() {
     const nodesForSymbol = simplifyOptions(simplifyIds),
-      inputOptions = nodesForSymbol.flatMap((n) =>
-        Array.from({ length: nI(n) }, (_, pin) => ({
-          value: n.id + ':' + pin,
-          label: n.name + ' · ' + (DEF[n.type].ins[pin] || 'Input ' + (pin + 1))
+      allOptions = nodesForSymbol.flatMap((n) => [
+        ...Array.from({ length: nI(n) }, (_, pin) => ({
+          value: String(n.id) + ':input:' + pin,
+          label: n.name + ' · input · ' + (DEF[n.type].ins[pin] || 'Input ' + (pin + 1)),
+          port: defaultSymbolPin(n, pin, true)
+        })),
+        ...Array.from({ length: nO(n) }, (_, pin) => ({
+          value: String(n.id) + ':output:' + pin,
+          label: n.name + ' · output · ' + (DEF[n.type].outs[pin] || 'Output ' + (pin + 1)),
+          port: defaultSymbolPin(n, pin, false)
         }))
-      ),
-      outputOptions = nodesForSymbol.flatMap((n) =>
-        Array.from({ length: nO(n) }, (_, pin) => ({
-          value: n.id + ':' + pin,
-          label: n.name + ' · ' + (DEF[n.type].outs[pin] || 'Output ' + (pin + 1))
-        }))
-      ),
+      ]),
+      inputOptions = allOptions,
+      outputOptions = allOptions,
       inputs = $('#symin'),
       outputs = $('#symout');
     inputs.max = inputOptions.length;
@@ -3940,88 +4015,187 @@
     outputs.value = Math.min(Number(outputs.value), outputOptions.length);
     const map = $('#symmap');
     map.innerHTML = '';
-    const addSelects = (count, label, options) => {
+    const addSelects = (count, label, options, key) => {
       if (!count) return;
       const title = document.createElement('p');
       title.className = 'sym-map-title';
       title.textContent = label;
       map.append(title);
       for (let i = 0; i < count; i++) {
-        const row = document.createElement('label'),
-          select = document.createElement('select');
-        row.append(document.createTextNode(label.slice(0, -1) + ' ' + (i + 1) + ' maps to '));
+        const row = document.createElement('div'),
+          select = document.createElement('select'),
+          pinLabel = document.createElement('input'),
+          activeLowLabel = document.createElement('label'),
+          activeLow = document.createElement('input'),
+          prior = symDraft[key][i];
+        row.className = 'sym-map-row';
+        row.dataset.kind = key;
+        const text = document.createElement('span');
+        text.textContent = label.slice(0, -1) + ' ' + (i + 1) + ' maps to';
+        row.append(text);
         select.required = true;
-        select.dataset.pin = String(i);
+        select.dataset.index = String(i);
         options.forEach((option, j) => {
           const item = document.createElement('option');
           item.value = option.value;
           item.textContent = option.label;
           select.append(item);
-          if (j === i) select.value = option.value;
+          if (
+            prior &&
+            prior.node == option.port.node &&
+            prior.pin == option.port.pin &&
+            (prior.direction || (key === 'inputMap' ? 'input' : 'output')) === option.port.direction
+          )
+            select.value = option.value;
+          else if (!prior && j === i) select.value = option.value;
         });
-        row.append(select);
+        const selected = options.find((option) => option.value === select.value)?.port;
+        pinLabel.type = 'text';
+        pinLabel.maxLength = 16;
+        pinLabel.placeholder = 'Pin label';
+        pinLabel.value = prior?.label || selected?.label || '';
+        pinLabel.dataset.index = String(i);
+        activeLow.type = 'checkbox';
+        activeLow.checked = !!prior?.activeLow || (!prior && !!selected?.activeLow);
+        activeLow.dataset.index = String(i);
+        activeLowLabel.className = 'sym-active-low';
+        activeLowLabel.append(activeLow, document.createTextNode('Active low'));
+        select.onchange = () => {
+          const port = options.find((option) => option.value === select.value)?.port;
+          if (port) {
+            pinLabel.value = port.label;
+            activeLow.checked = !!port.activeLow;
+          }
+          symDraft[key][i] = { ...(port || {}), label: pinLabel.value, activeLow: activeLow.checked };
+        };
+        pinLabel.oninput = activeLow.onchange = () => {
+          const port = options.find((option) => option.value === select.value)?.port;
+          if (port)
+            symDraft[key][i] = { ...port, label: pinLabel.value.trim(), activeLow: activeLow.checked };
+        };
+        const initial = options.find((option) => option.value === select.value)?.port;
+        if (initial && !prior) symDraft[key][i] = { ...initial };
+        row.append(select, pinLabel, activeLowLabel);
         map.append(row);
       }
     };
-    addSelects(Number(inputs.value), 'Input pins', inputOptions);
-    addSelects(Number(outputs.value), 'Output pins', outputOptions);
+    addSelects(Number(inputs.value), 'Input pins', inputOptions, 'inputMap');
+    addSelects(Number(outputs.value), 'Output pins', outputOptions, 'outputMap');
+    symDraft.inputMap.length = Number(inputs.value);
+    symDraft.outputMap.length = Number(outputs.value);
   }
   function openSimplifyDialog() {
-    simplifyIds = [...sel].map((n) => n.id);
+    const selected = [...sel];
+    simplifyIds = selected.map((n) => n.id);
+    symEditingId = null;
     if (simplifyIds.length < 2) return toast('Select at least two circuit parts before simplifying.', 'info');
-    const nodesForSymbol = simplifyOptions(simplifyIds),
-      inputCount = nodesForSymbol.reduce((sum, n) => sum + nI(n), 0),
-      outputCount = nodesForSymbol.reduce((sum, n) => sum + nO(n), 0);
-    if (!inputCount && !outputCount) return toast('The selected parts have no mappable pins.', 'warn');
+    const mapped = autoSymbolMaps(selected);
+    if (!mapped.inputMap.length && !mapped.outputMap.length)
+      return toast('The selected parts have no mappable pins.', 'warn');
     $('#symname').value = 'Custom circuit';
-    $('#symin').value = Math.min(1, inputCount);
-    $('#symout').value = Math.min(1, outputCount);
+    $('#symtype').value = 'generic';
+    $('#symin').value = mapped.inputMap.length;
+    $('#symout').value = mapped.outputMap.length;
+    symDraft = mapped;
+    $('#symdlg h3').textContent = 'Simplify selected circuit';
+    $('#symcreate').textContent = 'Create symbol';
     updateSymbolMappingForm();
     $('#symdlg').showModal();
   }
+  function openSymbolEditor(note) {
+    symEditingId = note.id;
+    simplifyIds = [...(note.members || [])].filter((id) => idm.has(id));
+    if (!simplifyIds.length) return toast('The circuit behind this symbol is no longer available.', 'warn');
+    symDraft = {
+      inputMap: (note.inputMap || [])
+        .filter((port) => idm.has(port.node))
+        .map((port) => ({
+          ...defaultSymbolPin(idm.get(port.node), port.pin, port.direction !== 'output'),
+          ...port
+        })),
+      outputMap: (note.outputMap || [])
+        .filter((port) => idm.has(port.node))
+        .map((port) => ({
+          ...defaultSymbolPin(idm.get(port.node), port.pin, port.direction !== 'input'),
+          ...port
+        }))
+    };
+    $('#symname').value = note.s || 'Symbol';
+    $('#symtype').value = SYMBOL_TYPES[note.symbolType] ? note.symbolType : 'generic';
+    $('#symin').value = symDraft.inputMap.length;
+    $('#symout').value = symDraft.outputMap.length;
+    $('#symlayout').value = note.layout === 'vertical' ? 'vertical' : 'horizontal';
+    $('#symfav').checked = false;
+    $('#symdlg h3').textContent = 'Edit symbol mapping';
+    $('#symcreate').textContent = 'Save symbol mapping';
+    updateSymbolMappingForm();
+    $('#symdlg').showModal();
+  }
+  $('#symauto').onclick = () => {
+    symDraft = autoSymbolMaps(simplifyOptions(simplifyIds));
+    $('#symin').value = symDraft.inputMap.length;
+    $('#symout').value = symDraft.outputMap.length;
+    updateSymbolMappingForm();
+  };
   function createSymbolFromDialog() {
     const selected = simplifyOptions(simplifyIds),
       selectedIds = new Set(selected.map((n) => n.id)),
       bounds = selectionBounds(selected.map((item) => ({ kind: 'node', item })));
-    if (!selected.length || selected.length < 2)
+    if (!selected.length || (!symEditingId && selected.length < 2))
       return toast('Select at least two circuit parts before simplifying.', 'warn');
-    const allSelects = [...$('#symmap').querySelectorAll('select')],
-      inputs = Number($('#symin').value),
-      outputs = Number($('#symout').value);
-    if (allSelects.length != inputs + outputs || (!inputs && !outputs))
+    const inputs = Number($('#symin').value),
+      outputs = Number($('#symout').value),
+      inputMap = symDraft.inputMap.slice(0, inputs),
+      outputMap = symDraft.outputMap.slice(0, outputs);
+    if (inputMap.length != inputs || outputMap.length != outputs || (!inputs && !outputs))
       return toast('Map every symbol pin to an internal circuit pin.', 'warn');
-    const mapValues = allSelects.map((select) => {
-      const [node, pin] = select.value.split(':').map(Number);
-      return { node, pin };
-    });
-    const inputMap = mapValues.slice(0, inputs),
-      outputMap = mapValues.slice(inputs);
-    const distinctPins = (pins) => new Set(pins.map((m) => m.node + ':' + m.pin)).size == pins.length;
-    if (!distinctPins(inputMap) || !distinctPins(outputMap))
+    const distinctPins = (pins) =>
+      new Set(pins.map((m) => m.node + ':' + m.direction + ':' + m.pin)).size == pins.length;
+    if (!distinctPins([...inputMap, ...outputMap]))
       return toast('Map each symbol pin to a different internal pin.', 'warn');
-    const [x0, y0, x1, y1] = bounds,
-      note = {
+    const existing = notes.find((note) => note.id == symEditingId),
+      [boundX0, boundY0, boundX1, boundY1] = existing ? rawNBox(existing) : bounds,
+      vertical = $('#symlayout').value === 'vertical',
+      minWidth = vertical ? Math.max(100, (Math.max(inputs, outputs) + 1) * 18) : 120,
+      minHeight = vertical ? 90 : Math.max(80, (Math.max(inputs, outputs) + 1) * 18),
+      width = Math.max(boundX1 - boundX0 + (existing ? 0 : 40), minWidth),
+      height = Math.max(boundY1 - boundY0 + (existing ? 0 : 40), minHeight),
+      centerX = (boundX0 + boundX1) / 2,
+      centerY = (boundY0 + boundY1) / 2,
+      x0 = centerX - width / 2,
+      y0 = centerY - height / 2,
+      note = existing || {
         id: uid++,
         t: 'symbol',
         l: actL,
-        s: $('#symname').value.trim() || 'Symbol',
-        x0: x0 - 20,
-        y0: y0 - 20,
-        x1: x1 + 20,
-        y1: y1 + 20,
+        x0,
+        y0,
+        x1: x0 + width,
+        y1: y0 + height,
         w: 2.5,
-        layout: $('#symlayout').value,
-        members: [...selectedIds],
-        inputMap: inputMap.map((m) => ({ ...m, node: m.node })),
-        outputMap: outputMap.map((m) => ({ ...m, node: m.node }))
+        members: [...selectedIds]
       };
-    notes.push(note);
-    groups.push({ id: uid++, name: note.s, ids: [...selectedIds], nids: [note.id] });
+    if (existing) Object.assign(note, { x0, y0, x1: x0 + width, y1: y0 + height });
+    Object.assign(note, {
+      s: $('#symname').value.trim() || 'Symbol',
+      symbolType: $('#symtype').value,
+      layout: $('#symlayout').value,
+      inputMap: inputMap.map((port) => ({ ...port })),
+      outputMap: outputMap.map((port) => ({ ...port }))
+    });
+    if (!existing) {
+      notes.push(note);
+      groups.push({ id: uid++, name: note.s, ids: [...selectedIds], nids: [note.id] });
+    } else {
+      const group = groups.find((item) => item.nids?.includes(note.id));
+      if (group) group.name = note.s;
+    }
     sel = new Set(selected);
     selN = new Set([note]);
     reindex();
     changed();
-    if ($('#symfav').checked) saveFavorite(note);
+    if (!existing && $('#symfav').checked) saveFavorite(note);
+    symEditingId = null;
   }
   function selectedGroup() {
     return groups.find(
@@ -4207,8 +4381,9 @@
   });
   function ctx(x, y, p) {
     const sub = (label, children) => ({ label, children }),
-      n = nodeAt(p),
-      a = n ? null : noteAt(p),
+      symbol = [...notes].reverse().find((note) => note.t === 'symbol' && nHit(note, p)),
+      n = symbol ? null : nodeAt(p),
+      a = n ? null : symbol || noteAt(p),
       w = n || a ? null : wireAt(p);
     if (n) {
       if (!sel.has(n)) {
@@ -4374,7 +4549,12 @@
             }
           ],
           ...(selectedGroup() ? [['Save group to Favorites', saveSelectedGroup]] : []),
-          ...(a.t == 'symbol' ? [['Save symbol to Favorites', () => saveFavorite(a)]] : []),
+          ...(a.t == 'symbol'
+            ? [
+                ['Edit pin mapping / symbol style', () => openSymbolEditor(a)],
+                ['Save symbol to Favorites', () => saveFavorite(a)]
+              ]
+            : []),
           ['Copy', copySelection],
           ['Paste', pasteSelection],
           ...(a.t == 'text'
@@ -5246,13 +5426,18 @@
   $('#tsel').onclick = () => setTool('sel');
   $('#tpan').onclick = () => setTool('pan');
   $('#tw').onclick = () => setTool('wire');
+  function setSimControl(running) {
+    $('#sim .sim-icon').textContent = running ? '❚❚' : '▶';
+    $('#sim .sim-label').textContent = running ? 'Pause' : 'Run';
+    $('#sim').setAttribute('aria-label', running ? 'Pause simulation' : 'Run simulation');
+  }
   $('#sim').onclick = () => {
     run = !run;
-    $('#sim').textContent = run ? '❚❚ Pause' : '▶ Run';
+    setSimControl(run);
   };
   $('#stp').onclick = () => {
     run = false;
-    $('#sim').textContent = '▶ Run';
+    setSimControl(false);
     tick();
   };
   $('#spd').oninput = (e) => (sps = +e.target.value);
@@ -5740,6 +5925,11 @@
       }
     },
     isReadOnly: () => RO,
+    /** Check whether an accepted invitation is already saved in this account's Recent Projects. */
+    hasSharedRecent(room) {
+      if (!/^[A-Za-z0-9_-]{6,40}$/.test(room)) return false;
+      return idxGet().some((e) => e.sharedRoom === room);
+    },
     /** Add an accepted invitation to this account's Recent Projects list. */
     addSharedRecent(room, name, count = 0) {
       if (!/^[A-Za-z0-9_-]{6,40}$/.test(room)) throw new Error('Invalid shared project room.');
@@ -5796,7 +5986,7 @@
     /** Stop the automatic simulation so tests and the console can step it by hand. */
     pause() {
       run = false;
-      $('#sim').textContent = '▶ Run';
+      setSimControl(false);
     },
     setInput(name, value) {
       const n = nodes.find((x) => x.type === 'IN' && (x.key === name || x.name === name));
@@ -6308,38 +6498,84 @@
         } else if (a.t == 'symbol') {
           const b = rawNBox(a),
             w = b[2] - b[0],
-            h = b[3] - b[1];
+            h = b[3] - b[1],
+            symbolType = a.symbolType || 'generic',
+            title = SYMBOL_TYPES[symbolType] || a.s || 'Symbol';
           x.fillStyle = a.fc || cs('--pn');
           x.strokeStyle = a.bc || cs('--ac');
           x.lineWidth = Math.max(2.5, a.w || 2.5);
           x.beginPath();
-          x.roundRect(b[0], b[1], w, h, Math.min(14, h / 5));
+          if (symbolType === 'mux' || symbolType === 'demux') {
+            const inset = Math.min(20, w * 0.16);
+            if (symbolType === 'mux') {
+              x.moveTo(b[0], b[1]);
+              x.lineTo(b[2] - inset, b[1]);
+              x.lineTo(b[2], b[3]);
+              x.lineTo(b[0], b[3]);
+            } else {
+              x.moveTo(b[0] + inset, b[1]);
+              x.lineTo(b[2], b[1]);
+              x.lineTo(b[2], b[3]);
+              x.lineTo(b[0] + inset, b[3]);
+            }
+            x.closePath();
+          } else x.roundRect(b[0], b[1], w, h, Math.min(14, h / 5));
           x.fill();
           x.stroke();
           x.fillStyle = a.bc || cs('--ac');
+          x.font = '12px system-ui,sans-serif';
+          x.textAlign = 'center';
+          x.textBaseline = 'bottom';
+          x.fillText(a.s || 'Symbol', b[0] + w / 2, b[1] - 5);
           x.font = '700 15px system-ui,sans-serif';
           x.textAlign = 'center';
           x.textBaseline = 'middle';
-          x.fillText(a.s || 'Symbol', b[0] + w / 2, b[1] + h / 2);
+          x.fillText(
+            title,
+            b[0] + w / 2,
+            b[1] + h / 2 - (a.inputMap?.some((port) => port.kind === 'clock') ? 6 : 0)
+          );
+          if ((a.inputMap || []).some((port) => port.kind === 'clock')) {
+            x.font = '12px system-ui,sans-serif';
+            x.fillText('⌜‾ edge ↑', b[0] + w / 2, b[3] - 13);
+          }
           [
-            ...(a.inputMap || []).map((_, i) => [true, i]),
-            ...(a.outputMap || []).map((_, i) => [false, i])
+            ...(a.inputMap || []).map((port, i) => [true, i, port]),
+            ...(a.outputMap || []).map((port, i) => [false, i, port])
           ].forEach(([input, i]) => {
             const p = symbolPort(a, input, i);
+            const port = (input ? a.inputMap : a.outputMap)[i],
+              vertical = a.layout == 'vertical',
+              label = port.label || (input ? 'I' : 'O') + (i + 1);
+            x.fillStyle = a.fc || cs('--pn');
+            x.strokeStyle = a.bc || cs('--ac');
+            x.lineWidth = 2;
             x.beginPath();
             x.arc(p.x, p.y, 5, 0, Math.PI * 2);
-            x.fillStyle = a.bc || cs('--ac');
             x.fill();
+            x.stroke();
+            if (port.activeLow) {
+              const bx = vertical ? p.x : p.x + (input ? 7 : -7),
+                by = vertical ? p.y + (input ? 7 : -7) : p.y;
+              x.beginPath();
+              x.arc(bx, by, 3, 0, Math.PI * 2);
+              x.fill();
+              x.stroke();
+            }
             x.fillStyle = a.bc || cs('--ac');
-            x.font = '10px system-ui,sans-serif';
-            x.textAlign = input ? 'right' : 'left';
+            x.font = '11px system-ui,sans-serif';
+            x.textAlign = vertical ? 'center' : input ? 'right' : 'left';
             x.textBaseline = 'middle';
-            const vertical = a.layout == 'vertical';
-            x.fillText(
-              (input ? 'I' : 'O') + (i + 1),
-              vertical ? p.x : p.x + (input ? -9 : 9),
-              vertical ? p.y + (input ? -9 : 9) : p.y
-            );
+            const labelX = vertical ? p.x : p.x + (input ? -9 : 9),
+              labelY = vertical ? p.y + (input ? -9 : 9) : p.y;
+            x.fillText(label, labelX, labelY);
+            if (port.activeLow) {
+              const tw = x.measureText(label).width;
+              x.beginPath();
+              x.moveTo(labelX - tw / 2, labelY - 7);
+              x.lineTo(labelX + tw / 2, labelY - 7);
+              x.stroke();
+            }
           });
         } else if (a.t == 'rect') {
           const b = rawNBox(a);
@@ -6761,6 +6997,9 @@
   const showApp = () => {
     $('#wl').hidden = true;
     document.body.classList.remove('wl-open');
+    $('#hm2').setAttribute('aria-pressed', 'false');
+    $('#bn [data-n="workspace"]').classList.remove('on');
+    $('#bn [data-n="templates"]').classList.remove('on');
   };
 
   const WZ = { tpl: [], cat: 'All', q: '' };
@@ -6801,6 +7040,7 @@
     lastSig = '',
     AFTER = null,
     AMODE = 'login',
+    AUTH_TOKEN = '',
     syncing = 0,
     syncT = 0;
   const kk = (s) => NSP + s;
@@ -7150,46 +7390,106 @@
     AFTER = after || null;
     AMODE = mode || 'login';
     const su = AMODE == 'signup',
+      forgot = AMODE == 'forgot',
+      reset = AMODE == 'reset',
       f = $('#au').elements;
-    $('#at').textContent = su ? 'Create your account' : 'Welcome back';
+    $('#at').textContent = su
+      ? 'Create your account'
+      : forgot
+        ? 'Forgot password'
+        : reset
+          ? 'Choose a new password'
+          : 'Welcome back';
     $('#authmsg').textContent =
       msg ||
       (su
         ? 'Get started with LogicLab and build amazing circuits.'
-        : 'Log in to sync your projects and use LogicLab AI.');
-    f.fname.hidden = f.password2.hidden = $('#terms').hidden = !su;
-    $('#asb').textContent = su ? 'Sign up' : 'Log in';
+        : forgot
+          ? 'Enter your email and we’ll send a password reset link if an account exists.'
+          : reset
+            ? 'Choose a new password for your account.'
+            : 'Log in to sync your projects and use LogicLab AI.');
+    f.fname.hidden = !su;
+    f.password.hidden = forgot;
+    f.password2.hidden = !(su || reset);
+    $('#terms').hidden = !su;
+    f.email.hidden = reset;
+    f.email.required = !reset;
+    f.password.required = !forgot;
+    f.password2.required = su || reset;
+    $('#asb').textContent = su ? 'Sign up' : forgot ? 'Send reset link' : reset ? 'Reset password' : 'Log in';
     $('#asw').innerHTML = su
-      ? 'Already have an account? <a>Log in</a>'
-      : 'Don’t have an account? <a>Sign up</a>';
-    f.password.autocomplete = su ? 'new-password' : 'current-password';
+      ? 'Already have an account? <a data-auth-action="login">Log in</a>'
+      : forgot || reset
+        ? '<a data-auth-action="login">Back to log in</a>'
+        : 'Don’t have an account? <a data-auth-action="signup">Sign up</a>' +
+          (AMODE === 'login' ? ' · <a data-auth-action="forgot">Forgot password?</a>' : '');
+    f.password.autocomplete = su || reset ? 'new-password' : 'current-password';
     $('#aerr').hidden = true;
     $('#mauth').hidden = false;
-    setTimeout(() => (su ? f.fname : f.email).focus(), 60);
+    setTimeout(() => (su ? f.fname : reset ? f.password : f.email).focus(), 60);
   }
   const authErr = (m) => {
     const e = $('#aerr');
     e.textContent = m;
     e.hidden = false;
   };
-  $('#asw').onclick = (e) => {
-    if (e.target.tagName == 'A') authOpen(AMODE == 'signup' ? 'login' : 'signup', '', AFTER);
+  $('#asw').onclick = async (e) => {
+    const action = e.target.dataset.authAction;
+    if (!action) return;
+    if (action === 'resend') {
+      try {
+        const r = await api('/auth/resend-verification', {
+          method: 'POST',
+          body: { email: $('#au').elements.email.value.trim() }
+        });
+        $('#authmsg').textContent = r.message;
+        $('#aerr').hidden = true;
+        $('#asw').innerHTML = '<a data-auth-action="login">Back to log in</a>';
+      } catch (x) {
+        authErr(x.message);
+      }
+      return;
+    }
+    if (action === 'login' || action === 'signup' || action === 'forgot') authOpen(action, '', AFTER);
   };
   $('#aoff').onclick = () => ($('#mauth').hidden = true);
   $('#au').onsubmit = async (e) => {
     e.preventDefault();
     const f = e.target.elements,
       su = AMODE == 'signup',
+      forgot = AMODE == 'forgot',
+      reset = AMODE == 'reset',
       body = { email: f.email.value.trim(), password: f.password.value };
     if (su) {
       if (f.password.value !== f.password2.value) return authErr('Passwords do not match.');
       if (!f.terms.checked) return authErr('Please accept the Terms of Service and Privacy Policy.');
       body.name = f.fname.value.trim();
     }
+    if (reset && f.password.value !== f.password2.value) return authErr('Passwords do not match.');
     const b = $('#asb');
     b.disabled = true;
     try {
-      const r = await api('/auth/' + (su ? 'signup' : 'login'), { method: 'POST', body });
+      if (forgot) {
+        const r = await api('/auth/forgot-password', { method: 'POST', body: { email: body.email } });
+        $('#authmsg').textContent = r.message;
+        $('#aerr').hidden = true;
+        b.disabled = false;
+        return;
+      }
+      if (reset) body.token = AUTH_TOKEN;
+      const r = await api(reset ? '/auth/reset-password' : '/auth/' + (su ? 'signup' : 'login'), {
+        method: 'POST',
+        body
+      });
+      if (r.verificationRequired) {
+        $('#authmsg').textContent = 'Check your email for a verification link before signing in.';
+        f.password.value = f.password2.value = '';
+        $('#aerr').hidden = true;
+        $('#asw').innerHTML = '<a data-auth-action="resend">Resend verification email</a>';
+        b.disabled = false;
+        return;
+      }
       adopt(r.user);
       $('#mauth').hidden = true;
       f.password.value = f.password2.value = '';
@@ -7205,6 +7505,12 @@
         const email = f.email.value;
         authOpen('signup', 'No account was found for this email. Create one to continue.', AFTER);
         f.email.value = email;
+      } else if (x.status === 403 && !su && !forgot && /Verify your email/.test(x.message)) {
+        authErr(x.message);
+        $('#asw').innerHTML = '<a data-auth-action="resend">Resend verification email</a>';
+      } else if (x.status === 502 && su && /verification email/.test(x.message)) {
+        authErr(x.message);
+        $('#asw').innerHTML = '<a data-auth-action="resend">Resend verification email</a>';
       } else {
         authErr(x.status ? x.message : 'Can’t reach the server. Check your connection and try again.');
       }
@@ -7477,7 +7783,7 @@
         '</p>';
   }
 
-  function showWelcome(section) {
+  function showWelcome(section, mobileTab = 'workspace') {
     if (HOOK.home) HOOK.home();
     autosave();
     rcRender();
@@ -7486,10 +7792,20 @@
     $('#wl').hidden = false;
     document.body.classList.add('wl-open');
     document.body.classList.remove('sh-pal', 'sh-side', 'sh-wave');
+    $('#hm2').setAttribute('aria-pressed', 'true');
+    $('#bn [data-n="workspace"]').classList.toggle('on', mobileTab === 'workspace');
+    $('#bn [data-n="templates"]').classList.toggle('on', mobileTab === 'templates');
     $('#wc').scrollLeft = 0;
     $('#wmain').scrollTop = 0;
+    const activeSection = typeof section === 'string' ? section : 'wt';
+    document.querySelectorAll('#wl .nv[data-s]').forEach((button) => {
+      const target = button.id === 'wexamples' ? 'wc' : button.dataset.s;
+      button.classList.toggle('on', target === activeSection);
+    });
     if (typeof section === 'string')
-      requestAnimationFrame(() => $('#' + section)?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+      requestAnimationFrame(() => {
+        $('#' + section)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
   }
   function openRecent(id) {
     const recent = idxGet().find((e) => e.id == id);
@@ -7556,9 +7872,11 @@
   $('#wn2').onclick = () => newProj();
   $('#wex').onclick = () => $('#wt').scrollIntoView({ behavior: 'smooth' });
   $('#wai').onclick = makeWithAI;
-  document.querySelectorAll('#wl .nv').forEach((b) =>
+  document.querySelectorAll('#wl .nv[data-s]').forEach((b) =>
     b.addEventListener('click', () => {
-      document.querySelectorAll('#wl .nv').forEach((x) => x.classList.toggle('on', x == b));
+      const section = b.id === 'wexamples' ? 'wc' : b.dataset.s;
+      document.querySelectorAll('#wl .nv[data-s]').forEach((x) => x.classList.toggle('on', x == b));
+      requestAnimationFrame(() => $('#' + section)?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
     })
   );
   document.querySelectorAll('#wl .nt').forEach(
@@ -7574,7 +7892,8 @@
     if (!b) return;
     const k = b.dataset.n,
       B = document.body;
-    if (k == 'templates') return showWelcome('wt');
+    if (k == 'workspace') return showWelcome();
+    if (k == 'templates') return showWelcome('wt', 'templates');
     if (k == 'ai') return openAI();
     const c = 'sh-' + k,
       on = !B.classList.contains(c);
@@ -7706,6 +8025,9 @@
   }
   function expressionNetlist(expression) {
     expression = expression.trim();
+    let idPrefix = 'expression-' + nodes.length + '-';
+    while (nodes.some((n) => String(n.key || n.id).startsWith(idPrefix)))
+      idPrefix = 'expression-' + (Number(idPrefix.split('-')[1]) + 1) + '-';
     const sequential = expression.match(/^(MSDFF|MASTER_SLAVE_D|DFF|TFF|JKFF)\s*\(([^()]*)\)$/i);
     if (sequential) {
       const kind = sequential[1].toUpperCase(),
@@ -7829,13 +8151,13 @@
     const output = (node) => {
       if (node.type == 'input') {
         if (!inputs.has(node.name)) {
-          const id = 'expression-' + nextId++;
+          const id = idPrefix + nextId++;
           inputs.set(node.name, id);
           parts.push({ id, type: 'IN', name: node.name });
         }
         return inputs.get(node.name);
       }
-      const id = 'expression-' + nextId++,
+      const id = idPrefix + nextId++,
         gate = { id, type: node.op, name: node.op + nextId };
       parts.push(gate);
       if (node.op == 'NOT') wires.push({ from: output(node.value) + '.0', to: id + '.0' });
@@ -7846,7 +8168,7 @@
       return id;
     };
     const result = output(tree),
-      led = 'expression-' + nextId++;
+      led = idPrefix + nextId++;
     parts.push({ id: led, type: 'LED', name: 'Y' });
     wires.push({ from: result + '.0', to: led + '.0' });
     return { parts, wires };
@@ -7859,7 +8181,7 @@
     components.push('PB: momentary switch, output [0]');
     return {
       project_name: pname,
-      mode: $('#aimode').value,
+      mode: expression ? 'overwrite' : $('#aimode').value,
       message,
       chat_history: chatHistory
         .filter(
@@ -7881,24 +8203,67 @@
       throw new Error('The AI response did not match the structured tool/chat format.');
     let chat = response.chat.trim();
     if (response.tool) {
+      if (response.tool.type === 'build_circuit') {
+        const actionMode = response.tool.mode,
+          input = response.tool.input;
+        if (
+          ['read', 'conversation', 'explain', 'test'].includes(mode) ||
+          !['overwrite', 'append'].includes(actionMode) ||
+          (['overwrite', 'append'].includes(mode) && actionMode !== mode) ||
+          (['build', 'expression'].includes(mode) && actionMode !== 'overwrite') ||
+          !input ||
+          typeof input !== 'object'
+        )
+          throw new Error('The AI returned a circuit action that does not match the selected mode.');
+        const approvalNeeded =
+          actionMode === 'overwrite' &&
+          (nodes.length > 0 || wires.length > 0 || notes.length > 0 || groups.length > 0);
+        const approved = approvalNeeded
+          ? node
+            ? await confirmAIChanges(node, [{ name: 'build_circuit', input }])
+            : window.confirm('Replace the current circuit with the circuit generated from this netlist?')
+          : true;
+        if (!approved) return chat || 'The existing circuit was kept.';
+        if (node) aiStatus(node, 'Building and checking the proposed circuit…');
+        const result = execTool('build_circuit', input);
+        if (result.warnings.length || result.wires !== (input.wires || []).length)
+          throw new Error(
+            'The circuit could not be built completely: ' +
+              (result.warnings.join('; ') || 'one or more wires were not connected.')
+          );
+        const state = toolState(),
+          truthTable = state.truth_table;
+        chat += `${chat ? '\n\n' : ''}Built ${result.parts} parts and ${result.wires} connections.`;
+        if (truthTable)
+          chat += ` Local verification computed ${truthTable.rows.length} truth-table row(s) for ${truthTable.inputs.length} input(s).`;
+        else if (state.truth_table_note)
+          chat += ` Local simulation ran; exhaustive truth-table analysis is unavailable: ${state.truth_table_note}`;
+        if (state.oscillating?.length)
+          chat += ` The simulator detected oscillation in: ${state.oscillating.join(', ')}.`;
+        return chat || 'Done.';
+      }
+      const actionMode = mode === 'auto' && response.tool.mode === 'auto' ? 'overwrite' : response.tool.mode;
       if (
-        mode === 'read' ||
-        response.tool.mode !== mode ||
-        !['overwrite', 'append'].includes(response.tool.mode)
+        ['read', 'conversation', 'explain', 'test'].includes(mode) ||
+        (!['auto', 'debug', 'build', 'expression'].includes(mode) && actionMode !== mode) ||
+        (['build', 'expression'].includes(mode) && actionMode !== 'overwrite') ||
+        !['overwrite', 'append'].includes(actionMode)
       )
         throw new Error('The AI returned a circuit action that does not match the selected mode.');
       const approvalNeeded =
-        mode === 'overwrite' &&
+        actionMode === 'overwrite' &&
         (nodes.length > 0 || wires.length > 0 || notes.length > 0 || groups.length > 0);
       let approved = true;
       if (approvalNeeded) {
         approved = node
-          ? await confirmAIChanges(node, [{ name: 'apply_expression', input: response.tool }])
+          ? await confirmAIChanges(node, [
+              { name: 'apply_expression', input: { ...response.tool, mode: actionMode } }
+            ])
           : window.confirm('Replace the current circuit with the circuit generated from this expression?');
         if (node) aiStatus(node, approved ? 'Applying approved expression…' : 'Keeping the current circuit…');
       }
       if (approved) {
-        const result = execTool('apply_expression', response.tool);
+        const result = execTool('apply_expression', { ...response.tool, mode: actionMode });
         chat += `${chat ? '\n\n' : ''}Built ${result.parts} parts and ${result.wires} connections from the expression.`;
       }
     }
@@ -8148,6 +8513,50 @@
     if ((a.wires || []).length > 5000) throw new Error('Too many wires (max 5,000).');
     if (a.replace === false && nodes.length + a.parts.length > 1000)
       throw new Error('This project would exceed the 1,000 part limit.');
+    const replace = a.replace !== false,
+      specs = new Map();
+    if (!replace)
+      nodes.forEach((n) => {
+        specs.set(String(n.id), n);
+        if (n.key) specs.set(String(n.key), n);
+      });
+    const partIds = new Set();
+    a.parts.forEach((p) => {
+      if (!p || typeof p !== 'object' || !DEF[p.type])
+        throw new Error('Unknown component type ' + String(p && p.type));
+      const id = String(p.id || '');
+      if (!id || partIds.has(id) || specs.has(id)) throw new Error('Missing or duplicate part id: ' + id);
+      partIds.add(id);
+      specs.set(id, {
+        type: p.type,
+        nin: MULTI.has(p.type) && p.inputs > 2 && p.inputs <= 6 ? p.inputs : DEF[p.type].ins.length
+      });
+    });
+    const usedPins = new Map();
+    if (!replace)
+      wires.forEach((w) => {
+        if (!usedPins.has(w.b)) usedPins.set(w.b, new Set());
+        usedPins.get(w.b).add(w.bp);
+      });
+    (a.wires || []).forEach((w) => {
+      const [fromId, fromPin] = String(w.from).split('.'),
+        [toId, toPin] = String(w.to).split('.'),
+        source = specs.get(fromId),
+        target = specs.get(toId);
+      if (!source || !target) throw new Error('Unknown part in wire ' + w.from + ' -> ' + w.to);
+      const ap = pinIdx(source, fromPin, true);
+      if (ap < 0 || ap >= DEF[source.type].outs.length) throw new Error('Bad output pin in ' + w.from);
+      let bp = pinIdx(target, toPin, false),
+        occupied = usedPins.get(toId);
+      if (bp < 0) {
+        if (!occupied) usedPins.set(toId, (occupied = new Set()));
+        bp = 0;
+        while (occupied.has(bp)) bp++;
+      }
+      if (bp < 0 || bp >= nI(target)) throw new Error('Bad input pin in ' + w.to);
+      if (!occupied) usedPins.set(toId, (occupied = new Set()));
+      occupied.add(bp);
+    });
     if (a.replace !== false) {
       selAll();
       delSel();
@@ -8156,12 +8565,15 @@
     }
     const map = new Map(),
       warn = [];
+    if (!replace)
+      nodes.forEach((n) => {
+        map.set(String(n.id), n);
+        if (n.key) map.set(String(n.key), n);
+      });
+    let createdParts = 0;
     a.parts.forEach((p) => {
-      if (!DEF[p.type]) {
-        warn.push('Unknown type ' + p.type);
-        return;
-      }
       const n = add(p.type, 0, 0);
+      createdParts++;
       n.name = String(p.name || p.id).slice(0, 12);
       if (MULTI.has(p.type) && p.inputs > 2 && p.inputs <= 6) n.nin = p.inputs | 0;
       if (p.type == 'IN' && p.value) n.v = 1;
@@ -8204,7 +8616,7 @@
       fitAll();
       fitView();
     });
-    return { ok: true, parts: map.size, wires: ok, warnings: warn };
+    return { ok: true, parts: createdParts, wires: ok, warnings: warn };
   }
   function toolState() {
     const s0 = sel,
@@ -8271,7 +8683,7 @@
       case 'control_simulation': {
         if (a.action == 'step') {
           run = false;
-          $('#sim').textContent = '▶ Run';
+          setSimControl(false);
           for (let i = 0; i < Math.min(200, a.steps || 1); i++) tick();
         } else if (a.action == 'reset') {
           resetCircuit();
@@ -8279,7 +8691,7 @@
           setPower(a.action == 'power_on');
         } else {
           run = a.action == 'run';
-          $('#sim').textContent = run ? '❚❚ Pause' : '▶ Run';
+          setSimControl(run);
         }
         const o = {};
         nodes.filter((n) => n.type == 'LED').forEach((n) => (o[n.name] = n.o[0]));
@@ -8437,6 +8849,21 @@
   populateExamples();
   showWelcome();
   handleDeepLink();
+  const authParams = new URLSearchParams(location.search);
+  const verifyToken = authParams.get('verify');
+  AUTH_TOKEN = authParams.get('reset') || '';
+  if (verifyToken || AUTH_TOKEN) {
+    history.replaceState(null, '', location.pathname + location.hash);
+    if (verifyToken) {
+      api('/auth/verify', { method: 'POST', body: { token: verifyToken } })
+        .then((r) => {
+          adopt(r.user);
+          toast('Email verified. Welcome, ' + r.user.name + '!', 'success');
+          syncAll();
+        })
+        .catch((x) => authOpen('login', x.message || 'This verification link is invalid or expired.'));
+    } else authOpen('reset');
+  }
   requestAnimationFrame((t) => {
     last = t;
     requestAnimationFrame(frame);

@@ -852,6 +852,21 @@
         'Accounts</h2><label class="sw"><input type="checkbox" name="signupsOpen"' +
         (s.signupsOpen ? ' checked' : '') +
         '>Anyone can create an account</label><p class="muted">When off, only administrators can add users (Users page, “Add user”). Existing users can still sign in.</p><button class="btn pr">Save</button></form>' +
+        '<form class="card" id="emailsettings" style="margin-top:16px"><h2>' +
+        ic('gear') +
+        'Email verification &amp; password reset</h2><label class="f">Verified sender email<input class="in" type="email" name="emailFrom" value="' +
+        esc(s.emailFrom) +
+        '" placeholder="no-reply@example.com" autocomplete="email"></label><label class="f">Resend API key<input class="in" type="password" name="resendKey" autocomplete="new-password" placeholder="' +
+        (s.hasResendKey
+          ? 'Configured (' + esc(s.resendKeyHint) + '). Type a new key to replace it.'
+          : 'Paste Resend API key') +
+        '"><small>The key is encrypted in the database. Configure a verified sender in Resend.</small></label>' +
+        (s.hasSavedResendKey
+          ? '<button type="button" class="btn danger sm" data-act="clearResendKey">Remove saved Resend key</button>'
+          : '') +
+        '<label class="sw"><input type="checkbox" name="emailVerification"' +
+        (s.emailVerification ? ' checked' : '') +
+        '>Require email verification for new accounts</label><p class="muted">Existing accounts remain verified. New sign-ups must verify their email; users can also request password reset links.</p><div id="emailmsg"></div><button class="btn pr">Save email settings</button></form>' +
         '<div class="card" style="margin-top:16px"><h2>' +
         ic('gear') +
         'Good to know</h2><ul class="muted" style="padding-left:18px;margin:0"><li>LogicLab AI builds circuits by calling tools, so pick a model that supports <b>tool / function calling</b>.</li><li>Model names change over time. Check your provider’s model list if the test fails with “model not found”.</li><li>Changing providers keeps every user’s chat working; no data needs to be migrated.</li></ul></div></div></div>'
@@ -1017,6 +1032,24 @@
           toast('Saved.', 'success');
         } catch (err) {
           toast(err.message, 'error');
+        }
+      });
+      $('#emailsettings').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const f = e.target.elements;
+        try {
+          await api('/admin/settings', {
+            method: 'PUT',
+            body: {
+              emailFrom: f.emailFrom.value.trim(),
+              resendKey: f.resendKey.value.trim(),
+              emailVerification: f.emailVerification.checked
+            }
+          });
+          toast('Email settings saved.', 'success');
+          route();
+        } catch (err) {
+          $('#emailmsg').innerHTML = '<div class="alert bad">' + esc(err.message) + '</div>';
         }
       });
     }
@@ -1195,6 +1228,14 @@
     if (act === 'clearProviderKey') {
       await api('/admin/settings', { method: 'PUT', body: { clearProviderKey: id } });
       toast('Provider key removed.', 'success');
+      return route();
+    }
+    if (act === 'clearResendKey') {
+      await api('/admin/settings', {
+        method: 'PUT',
+        body: { clearResendKey: true, emailVerification: false }
+      });
+      toast('Resend key removed and email verification disabled.', 'success');
       return route();
     }
   }

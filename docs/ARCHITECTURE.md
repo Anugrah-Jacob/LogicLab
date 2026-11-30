@@ -27,10 +27,12 @@ note  { id, t, l, c, w, ... }       // a drawing or symbol; l = layer id
 
 `DEF` lists the part types with their pin names. IN/CLK are sources, LED/METER are sinks, AND/OR/NAND/NOR/XOR/XNOR/NOT/BUF
 are gates, D/T/JK are flip-flops, SIPO/PISO are registers. `o[]` holds the output pin values.
-An abstract circuit symbol is a `note` with `t: "symbol"`, a name, member node ids, and input/output pin maps to internal
-node pins. It visually covers the selected circuit while the mapped symbol ports continue to route wires to the original
-simulation nodes. Symbol favorites are stored per local LogicLab account in browser storage and reinsert their parts,
-internal wires, symbol overlay, and mappings with fresh ids.
+An abstract circuit symbol is a `note` with `t: "symbol"`, a name, member node ids, a style, and input/output pin maps to
+internal node pins. Each mapped port stores its physical pin direction, label, active-low setting, and clock/enable kind.
+Simplify auto-detects external inputs and outputs, including clock sources and unconnected boundary pins; right-clicking a
+symbol opens its mapping and style editor. It visually covers the selected circuit while its ports continue to route wires
+to the original simulation nodes. Symbol favorites are stored per local LogicLab account in browser storage and reinsert
+their parts, internal wires, symbol overlay, and mappings with fresh ids.
 
 ## Simulation (`step`, `comb`, `settle`, `rc`, `tick`)
 
@@ -95,17 +97,19 @@ The database schema lives in `migrations/` (one numbered file per change; apply 
 
 The administrator configures Groq or Gemini as the primary model and can select the other as a fallback. Only those two providers
 are accepted by the settings API. Provider keys are encrypted in D1 and never sent to the browser. Both use LangChain's
-`ChatOpenAI` integration and the browser-facing message format remains text, `tool_use` and `tool_result` blocks. The AI panel
-offers conversation, build, explain, test and debug modes; their task-specific instructions are added server-side.
+`ChatOpenAI` integration and the browser-facing response contains chat text and an optional circuit action. The AI panel offers
+automatic, conversation, build, overwrite, append, expression, explain, test, debug and read-only modes; task-specific
+instructions and tool access are selected server-side.
 
 ## AI agent
 
 The browser sends the chat and a compact summary of the entire canvas to `/api/ai`. Projects support AI builds of up to 1,000
 parts and 5,000 wires; model input fitting trims old conversation turns and routes requests that exceed the estimated Groq
-token budget to Gemini when a fallback key is configured. When the model asks for a destructive circuit tool
-(`build_circuit`, `load_template` or `clear_circuit`) while a circuit exists, the browser shows a change preview and waits for
-the user to apply or cancel before running it. The assistant shows brief progress in one message bubble and replaces it with
-the final response when done; internal reasoning is not displayed. Tool execution repeats for at most 8 rounds.
+token budget to Gemini when a fallback key is configured. Circuit builds use explicit, fully wired netlists rather than a
+Boolean-expression shortcut. The browser validates the netlist before changing the canvas, shows a preview before replacing
+an existing circuit, then computes a local truth table where possible and reports verification limits or oscillation.
+Automatic mode lets the model infer whether a request is conversational or requires a circuit action; explicit modes remain
+available when the user wants to control that behavior.
 
 ## Versioning and caching
 

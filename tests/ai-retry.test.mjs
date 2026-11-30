@@ -30,6 +30,30 @@ await page.route('**/api/**', async (route) => {
       return route.fulfill({ json: { tool: null, chat: 'Rate-limited request resumed.' } });
     }
     requests.push(body);
+    if (body.message.toLowerCase().includes('build_circuit netlist test'))
+      return route.fulfill({
+        json: {
+          tool: {
+            type: 'build_circuit',
+            mode: 'overwrite',
+            input: {
+              replace: true,
+              parts: [
+                { id: 'a', type: 'IN', name: 'A' },
+                { id: 'b', type: 'IN', name: 'B' },
+                { id: 'sum', type: 'XOR', name: 'Sum' },
+                { id: 'led', type: 'LED', name: 'Y' }
+              ],
+              wires: [
+                { from: 'a.0', to: 'sum.0' },
+                { from: 'b.0', to: 'sum.1' },
+                { from: 'sum.0', to: 'led.0' }
+              ]
+            }
+          },
+          chat: 'Built an XOR gate. Consider adding a second output for carry if you need a half-adder.'
+        }
+      });
     if (body.message.toLowerCase().includes('master-slave'))
       return route.fulfill({
         json: {
@@ -151,7 +175,7 @@ await test('AI retries a structured request and applies the returned expression'
   await page.waitForFunction(() =>
     document.querySelector('#am').innerText.includes('Circuit built and the request continued.')
   );
-  eq(requests[0].mode, 'overwrite');
+  eq(requests[0].mode, 'auto');
   eq(Object.keys(requests[0]).sort(), [
     'chat_history',
     'components',
@@ -169,8 +193,15 @@ await test('AI retries a structured request and applies the returned expression'
     'chat panel is compact and usable: ' + JSON.stringify(panel)
   );
   eq(await page.locator('#aimode option').allInnerTexts(), [
+    'Automatic',
+    'Conversation',
+    'Build circuit',
     'Overwrite circuit',
     'Append / add',
+    'Boolean expression',
+    'Explain circuit',
+    'Test circuit',
+    'Debug circuit',
     'Read only'
   ]);
   const firstChat = await page.locator('#am').innerText();
@@ -182,7 +213,13 @@ await test('AI appends an expression using project explanation and components', 
   await page.selectOption('#aimode', 'append');
   await page.fill('#ai #aq', 'Build a large circuit.');
   await page.click('#ai #aisend');
-  await page.waitForFunction(() => LogicLab.parts().length === 14);
+  await page.waitForFunction(
+    () => LogicLab.parts().length === 14 || document.querySelector('#am .err'),
+    null,
+    { timeout: 10000 }
+  );
+  if ((await page.evaluate(() => LogicLab.parts().length)) !== 14)
+    throw new Error(await page.locator('#am').innerText());
   await page.waitForFunction(() =>
     document.querySelector('#am').innerText.includes('The expression circuit is ready.')
   );
@@ -225,6 +262,20 @@ await test('AI cancel keeps the existing circuit unchanged', async () => {
   );
   eq(await page.evaluate(() => LogicLab.parts().length), 14);
   ok((await page.locator('#am').innerText()).includes('The existing circuit was kept.'));
+});
+
+await test('automatic mode builds and locally verifies a full netlist', async () => {
+  await page.evaluate(() => LogicLab.load(''));
+  await page.selectOption('#aimode', 'auto');
+  await page.fill('#ai #aq', 'Build_circuit netlist test: make a working XOR circuit.');
+  await page.click('#ai #aisend');
+  await page.waitForFunction(() => LogicLab.parts().length === 4);
+  await page.waitForFunction(() => document.querySelector('#am').innerText.includes('truth-table row'));
+  eq(requests.at(-1).mode, 'auto', 'automatic mode is sent to the assistant');
+  eq(await page.evaluate(() => LogicLab.analysis().rows.map((row) => row.o[0])), [0, 1, 1, 0]);
+  const text = await page.locator('#am').innerText();
+  ok(text.includes('Built 4 parts and 3 connections.'), text);
+  ok(text.includes('Consider adding a second output for carry'), text);
 });
 
 await test('AI chat renders Markdown tables, headings and ordered lists', async () => {

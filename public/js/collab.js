@@ -66,6 +66,8 @@
     hist: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></svg>',
     dl: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg>',
     more: '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>',
+    leave:
+      '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 17l5-5-5-5M15 12H3"/><path d="M14 4h5a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-5"/></svg>',
     share:
       '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4M8 8l4-4 4 4M5 13v6a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-6"/></svg>',
     send: '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M3 20l18-8L3 4v6l11 2-11 2z"/></svg>'
@@ -643,6 +645,7 @@
   const accessOf = (sh) => (!sh || (!sh.viewOn && !sh.editOn) ? 'none' : sh.editOn ? 'edit' : 'view');
   const linkOf = (sh) =>
     sh ? location.origin + '/#join=' + sh.id + '.' + (sh.editOn ? sh.editKey : sh.viewKey) : '';
+  const inviteLinkOf = (sh) => (sh ? location.origin + '/#invite=' + sh.id : '');
   async function loadShare() {
     const pid = host.pid();
     share = null;
@@ -815,6 +818,15 @@
       );
       return;
     }
+    if (host.hasSharedRecent(invite.room)) {
+      try {
+        await joinInvitation(invite);
+      } catch (e) {
+        if (e.status === 401) host.auth('login', e.message, () => openInvitation(invite));
+        else toast(e.message, 'error', 5000);
+      }
+      return;
+    }
     const d = document.createElement('div');
     d.className = 'cb-modal';
     d.innerHTML =
@@ -822,7 +834,10 @@
       esc(host.user().email) +
       '.</b></p><div class="cb-row"><button class="cb-btn" id="cb-no">Not now</button><button class="cb-btn cb-pri" id="cb-go">Join project</button></div></div>';
     document.body.append(d);
-    $('#cb-no', d).onclick = () => d.remove();
+    $('#cb-no', d).onclick = () => {
+      d.remove();
+      clearInviteHash(invite);
+    };
     $('#cb-go', d).onclick = async () => {
       $('#cb-go', d).disabled = true;
       $('#cb-go', d).textContent = 'Joining…';
@@ -1035,21 +1050,14 @@
       (people.length > 4 ? '<span class="cb-av cb-more">+' + (people.length - 4) + '</span>' : '') +
       '</span>' +
       (S.role === 'view' ? '<span class="cb-pill">View only</span>' : '') +
-      '<button class="cb-ic' +
-      (S.mic ? ' cb-on' : '') +
-      '" id="cb-mic" title="' +
-      (S.mic ? 'Turn microphone off' : 'Talk to everyone') +
-      '" aria-label="Microphone">' +
-      ICON.mic +
-      '</button>' +
-      '<button class="cb-ic' +
-      (ui.chat ? ' cb-on' : '') +
-      '" id="cb-cht" title="Chat" aria-label="Chat">' +
-      ICON.chat +
-      (S.unread ? '<i>' + S.unread + '</i>' : '') +
+      '<button class="cb-ic cb-leave" id="cb-leave" title="' +
+      (S.owner ? 'End live session' : 'Leave session') +
+      '" aria-label="' +
+      (S.owner ? 'End live session' : 'Leave session') +
+      '">' +
+      ICON.leave +
       '</button>';
-    $('#cb-mic', bar).onclick = toggleMic;
-    $('#cb-cht', bar).onclick = toggleChat;
+    $('#cb-leave', bar).onclick = () => leave();
   }
   function placePop() {
     if (innerWidth <= 800) return pop.removeAttribute('style');
@@ -1130,15 +1138,6 @@
       h +=
         '<div class="cb-note">Sign in to share this project. Your projects are saved to your account so others can open them.</div><button class="cb-btn cb-pri cb-full" id="cb-si">Sign in</button>';
     } else {
-      h += '<label class="cb-lbl">People with access</label>';
-      h +=
-        '<div class="cb-ppl">' +
-        (S
-          ? everyone()
-              .map((p) => avatar(p, p.peer, 1))
-              .join('')
-          : avatar({ name: u.name, slot: 0 }, '', 1)) +
-        '</div>';
       if (share && share.invites && share.invites.length) {
         h +=
           '<div class="cb-invite-list">' +
@@ -1173,7 +1172,7 @@
         '><span class="cb-i">' +
         ACCESS[acc].icon +
         '</span><span>' +
-        ACCESS[acc].title +
+        (acc === 'none' ? 'Only invited people can join' : ACCESS[acc].title) +
         '</span>' +
         ICON.down +
         '</button>';
@@ -1190,9 +1189,9 @@
                 '"><span class="cb-i">' +
                 ACCESS[k].icon +
                 '</span><span class="cb-tx"><b>' +
-                ACCESS[k].title +
+                (k === 'none' ? 'Only invited people can join' : ACCESS[k].title) +
                 '</b><small>' +
-                ACCESS[k].text +
+                (k === 'none' ? 'Keep this project private; email invitations still work.' : ACCESS[k].text) +
                 '</small></span>' +
                 (k === acc ? '<span class="cb-ck">' + ICON.check + '</span>' : '') +
                 '</button>'
@@ -1200,64 +1199,20 @@
             .join('') +
           '</div>';
       }
-      if (acc !== 'none') {
-        h += '<button class="cb-btn cb-pri cb-full" id="cb-copy">Copy link</button>';
+      if (share) {
         h +=
-          '<div class="cb-password"><input id="cb-link-pw" type="password" maxlength="128" placeholder="' +
-          (share && share.hasPassword
-            ? 'Change password (8+ characters)'
-            : 'Add password protection (8+ characters)') +
-          '" autocomplete="new-password" /><button class="cb-btn" id="cb-save-pw" ' +
-          (ui.busy === 'password' ? 'disabled' : '') +
-          '>Save password</button>' +
-          (share && share.hasPassword
-            ? '<button class="cb-btn cb-clear-pw" id="cb-clear-pw">Remove</button>'
-            : '') +
-          '</div>' +
-          '<p class="cb-mu cb-sm">' +
-          (share && share.hasPassword
-            ? 'Password protection is on. People need an account and the password to join.'
-            : 'Password protection is optional. Protected links require a LogicLab account.') +
-          '</p>';
-      } else h += '<p class="cb-mu cb-sm">' + ACCESS.none.text + '</p>';
+          '<div class="cb-share-actions"><button class="cb-btn cb-pri cb-full" id="cb-copy">Copy invitation</button><button class="cb-btn cb-full" id="cb-whatsapp">WhatsApp</button></div>';
+      } else h += '<p class="cb-mu cb-sm">Add an email invitation to share this project.</p>';
     }
     if (ui.note) h += '<div class="cb-note">' + esc(ui.note) + '</div>';
-    if (S) {
-      h +=
-        '<div class="cb-sep"></div><label class="cb-lbl">In this session</label><div class="cb-list2">' +
-        everyone()
-          .map(
-            (p) =>
-              '<div class="cb-person">' +
-              avatar(p, p.peer) +
-              '<span class="cb-nm">' +
-              esc(p.name) +
-              '</span><span class="cb-role">' +
-              ROLE_TEXT[p.role] +
-              '</span>' +
-              peerState(p) +
-              '</div>'
-          )
-          .join('') +
-        '</div>';
-    }
     h += '<div class="cb-sep"></div><div class="cb-rows">';
-    if (S) {
-      h += row('cb-r-chat', ICON.chat, 'Chat', S.unread ? S.unread + ' new' : '');
-      h += row('cb-r-mic', ICON.mic, S.mic ? 'Turn microphone off' : 'Talk (voice chat)', S.mic ? 'On' : '');
-    }
     if (u && host.pid() && (!S || canEdit(S.role)))
       h += row('cb-r-hist', ICON.hist, 'Version history', '', 1);
     h += row('cb-r-dl', ICON.dl, 'Download', '', 1);
     if (ui.download)
       h +=
         '<div class="cb-downloads"><button class="cb-rw" data-download="proj">Project file (.logiclab.json)</button><button class="cb-rw" data-download="png">Export PNG image</button><button class="cb-rw" data-download="pdf">Export PDF</button><button class="cb-rw" data-download="custom">Custom image export…</button></div>';
-    if (S) h += row('cb-r-leave', ICON.more, S.owner ? 'End my live session' : 'Leave session', '');
-    if (owner && u && share) h += row('cb-r-more', ICON.more, 'More', '', 1);
     h += '</div>';
-    if (ui.more && share)
-      h +=
-        '<div class="cb-sub"><button id="cb-rst" class="cb-btn cb-full">Reset link (old link stops working)</button><button id="cb-stop" class="cb-btn cb-full cb-dng">Stop sharing</button></div>';
     pop.innerHTML = h;
     wirePopover();
   }
@@ -1303,7 +1258,7 @@
     pop.querySelectorAll('#cb-mn [data-a]').forEach((b) => (b.onclick = () => setAccess(b.dataset.a)));
     if (g('cb-copy'))
       g('cb-copy').onclick = async () => {
-        const link = linkOf(share);
+        const link = inviteLinkOf(share);
         try {
           await navigator.clipboard.writeText(link);
         } catch (e) {
@@ -1314,10 +1269,25 @@
           document.execCommand('copy');
           t.remove();
         }
-        g('cb-copy').textContent = 'Link copied ✓';
-        setTimeout(() => g('cb-copy') && (g('cb-copy').textContent = 'Copy link'), 1800);
+        g('cb-copy').textContent = 'Invitation copied ✓';
+        setTimeout(() => g('cb-copy') && (g('cb-copy').textContent = 'Copy invitation'), 1800);
+      };
+    if (g('cb-whatsapp'))
+      g('cb-whatsapp').onclick = () => {
+        if (!share) return;
+        const text = 'Join my LogicLab project: ' + inviteLinkOf(share);
+        window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank', 'noopener,noreferrer');
       };
     if (g('cb-add-invite')) g('cb-add-invite').onclick = addInvite;
+    if (g('cb-r-hist')) g('cb-r-hist').onclick = () => (togglePopover(false), openHistory());
+    if (g('cb-r-dl')) g('cb-r-dl').onclick = () => ((ui.download = !ui.download), renderPopover());
+    pop.querySelectorAll('[data-download]').forEach(
+      (b) =>
+        (b.onclick = () => {
+          togglePopover(false);
+          host.download(b.dataset.download);
+        })
+    );
     if (g('cb-em'))
       g('cb-em').onkeydown = (e) => {
         if (e.key === 'Enter') {
@@ -1354,8 +1324,6 @@
         protectLink(value);
       };
     if (g('cb-clear-pw')) g('cb-clear-pw').onclick = () => protectLink('');
-    if (g('cb-r-chat')) g('cb-r-chat').onclick = () => (togglePopover(false), toggleChat(true));
-    if (g('cb-r-mic')) g('cb-r-mic').onclick = toggleMic;
     if (g('cb-r-hist')) g('cb-r-hist').onclick = () => (togglePopover(false), openHistory());
     if (g('cb-r-dl')) g('cb-r-dl').onclick = () => ((ui.download = !ui.download), renderPopover());
     pop.querySelectorAll('[data-download]').forEach(
@@ -1457,8 +1425,8 @@
   }
   addEventListener('hashchange', () => {
     const x = parseJoin();
+    const invitation = parseInvite();
     if (x && !S) joinDialog(x);
-    const i = parseInvite();
-    if (i && !S) openInvitation(i);
+    else if (invitation && !S) openInvitation(invitation);
   });
 })();

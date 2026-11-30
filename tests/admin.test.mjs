@@ -78,7 +78,20 @@ const mock = http.createServer(async (req, res) => {
         activeMockRequests--;
       }
     }
-    return call('apply_expression', { expression: 'A^B', mode: 'overwrite' });
+    return call('build_circuit', {
+      replace: true,
+      parts: [
+        { id: 'a', type: 'IN', name: 'A' },
+        { id: 'b', type: 'IN', name: 'B' },
+        { id: 'xor', type: 'XOR', name: 'XOR' },
+        { id: 'y', type: 'LED', name: 'Y' }
+      ],
+      wires: [
+        { from: 'a.0', to: 'xor.0' },
+        { from: 'b.0', to: 'xor.1' },
+        { from: 'xor.0', to: 'y.0' }
+      ]
+    });
   }
   send(404, { error: { message: 'unknown path ' + req.url } });
 });
@@ -148,6 +161,31 @@ await test('dashboard statistics are real', async () => {
   eq((await admin.get('/admin/health')).data.migrated, true);
   ok((await admin.get('/admin/activity')).data.events.length >= 2);
 });
+await test('email delivery credentials are stored encrypted and verification requires valid configuration', async () => {
+  const invalid = await admin.put('/admin/settings', {
+    emailVerification: true,
+    emailFrom: 'not-an-email',
+    resendKey: 're_test_secret'
+  });
+  eq(invalid.status, 400);
+  const saved = await admin.put('/admin/settings', {
+    emailVerification: true,
+    emailFrom: 'noreply@example.com',
+    resendKey: 're_test_secret'
+  });
+  eq(saved.status, 200);
+  eq(saved.data.emailVerification, true);
+  eq(saved.data.hasResendKey, true);
+  ok(!JSON.stringify(saved.data).includes('re_test_secret'), 'Resend secret is never returned');
+  const stored = await app.env.DB.prepare("SELECT v FROM settings WHERE k='resend_key'").first();
+  ok(stored.v && !stored.v.includes('re_test_secret'), 'Resend secret is encrypted in storage');
+  eq(
+    (await admin.put('/admin/settings', { clearResendKey: true })).status,
+    400,
+    'cannot clear the key while verification remains enabled'
+  );
+  eq((await admin.put('/admin/settings', { emailVerification: false, clearResendKey: true })).status, 200);
+});
 
 let carolId = '';
 await test('administrators can add, edit, disable, re-enable, reset and delete users', async () => {
@@ -191,6 +229,7 @@ await test('administrators can add, edit, disable, re-enable, reset and delete u
     (await admin.post('/admin/users/' + carolId + '/password', { password: 'second password 2' })).status,
     200
   );
+  eq((await carol.get('/me')).data.user, null, 'administrator password resets invalidate existing sessions');
   eq(
     (await carol.post('/auth/login', { email: `carol${stamp}@example.com`, password: 'first password 1' }))
       .status,
@@ -295,14 +334,14 @@ await test('Groq rate headers limit output and prevent requests over the shared 
     'x-ratelimit-remaining-requests': '99',
     'x-ratelimit-reset-requests': '1d'
   };
-  const first = await bob.post('/ai', aiPayload({ message: 'Reply with OK.' }));
+  const first = await bob.post('/ai', aiPayload({ mode: 'overwrite', message: 'Build a circuit.' }));
   eq(first.status, 200);
   const providerRequest = seen.at(-1);
-  ok(providerRequest.body.max_tokens <= 1024, 'Groq output is capped to the configured token budget');
+  eq(providerRequest.body.max_tokens, 2400, 'Groq circuit output has room for a substantial netlist');
   const callsAfterFirst = seen.length;
 
   mockResponseHeaders = {};
-  const blocked = await admin.post('/ai', aiPayload({ message: 'Reply with OK.' }));
+  const blocked = await admin.post('/ai', aiPayload({ mode: 'overwrite', message: 'Build a circuit.' }));
   eq(blocked.status, 429);
   ok(blocked.data.retryAfter > 0, 'response includes a retry delay');
   eq(seen.length, callsAfterFirst, 'the persisted Groq budget blocks the next call');
@@ -354,7 +393,7 @@ await test('the AI agent works through Groq via LangChain', async () => {
   );
   const chats = seen.filter((r) => r.url === '/v1/chat/completions');
   eq(chats.length, 1, 'one structured action response builds the circuit');
-  eq([chats[0].body.tools[0].function.name, chats[0].body.model], ['apply_expression', 'mock-model']);
+  eq([chats[0].body.tools[0].function.name, chats[0].body.model], ['build_circuit', 'mock-model']);
   eq(problems, []);
   if (app) await app.env.DB.prepare("DELETE FROM settings WHERE k LIKE 'ai_groq_rate_state:%'").run();
   await ctx.close();
@@ -445,12 +484,24 @@ await test('admin panel: sign-in screen, access control, dashboard, users, setti
   await page.locator('[name=fallbackApiKey]').fill('gsk-test-UIKEY444');
   await page.click('#aiform button.pr');
   await page.waitForFunction(() => document.querySelector('[name=apiKey]')?.placeholder.includes('••••'));
+  await page.waitForFunction(() =>
+    document.querySelector('[name=fallbackApiKey]')?.placeholder.includes('••••')
+  );
   ok(
     (await page.locator('[name=fallbackApiKey]').getAttribute('placeholder')).includes('••••'),
     'second provider key is saved separately from the primary key'
   );
   await page.click('[data-act=testai]');
   await page.waitForFunction(() => document.querySelector('#aimsg')?.innerText.includes('Connected'));
+  await page.locator('#emailsettings').waitFor();
+  await page.fill('#emailsettings [name=emailFrom]', 'noreply@example.com');
+  await page.fill('#emailsettings [name=resendKey]', 're_ui_mail_key_1234');
+  await page.check('#emailsettings [name=emailVerification]');
+  await page.click('#emailsettings button.pr');
+  await page.waitForFunction(() =>
+    document.querySelector('#emailsettings [name=resendKey]')?.placeholder.includes('1234')
+  );
+  eq(await page.locator('#emailsettings [name=emailVerification]').isChecked(), true);
   await page.click('.nav a[data-page=system]');
   await page.waitForSelector('.pill');
   ok((await page.locator('table.t').innerText()).includes('Database migrations'));
