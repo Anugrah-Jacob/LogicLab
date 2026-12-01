@@ -283,6 +283,38 @@ await test('share: only the owner can create it, the project must exist, access 
     )
   ).body.share;
   eq([t.viewOn, t.editOn], [true, false]);
+  eq(t.loginRequired, false, 'sign-in is optional by default');
+  const loginRequired = (
+    await call(
+      'POST',
+      '/collab/share',
+      { action: 'toggle', pid: 'pshare1', viewOn: true, editOn: false, loginRequired: true },
+      cookie
+    )
+  ).body.share;
+  eq(loginRequired.loginRequired, true);
+  eq(
+    (await call('POST', '/collab/join', { share: sh.id, key: sh.viewKey, name: 'Anonymous' })).status,
+    401,
+    'login-required links reject anonymous users'
+  );
+  const signedInJoin = await call(
+    'POST',
+    '/collab/join',
+    { share: sh.id, key: sh.viewKey, name: 'Signed In' },
+    cookie
+  );
+  eq([signedInJoin.status, signedInJoin.body.authenticated], [200, true]);
+  await call('POST', '/collab/' + sh.id + '/leave', {
+    peer: signedInJoin.body.peer,
+    token: signedInJoin.body.token
+  });
+  await call(
+    'POST',
+    '/collab/share',
+    { action: 'toggle', pid: 'pshare1', viewOn: true, editOn: false, loginRequired: false },
+    cookie
+  );
   const protectedLink = (
     await call(
       'POST',
@@ -629,9 +661,49 @@ await test('owner: Share button opens the popover; choosing "can edit" creates t
   await O.page.click('[data-remove="collaborator@example.com"]');
   await O.page.waitForSelector('[data-remove="collaborator@example.com"]', { state: 'detached' });
 });
-await test('the share panel has no password or chat controls', async () => {
-  eq(await O.page.locator('#cb-link-pw, #cb-save-pw, #cb-clear-pw').count(), 0);
-  eq(await O.page.locator('#cb-r-chat, #cb-r-mic, #cb-cht, #cb-mic').count(), 0);
+await test('the share panel toggles login and password protection', async () => {
+  ok(await O.page.isVisible('#cb-login-required'));
+  ok(await O.page.isVisible('#cb-password-toggle'));
+  eq(await O.page.locator('#cb-link-pw').count(), 0, 'password field is hidden while protection is off');
+  await O.page.check('#cb-login-required');
+  await O.page.waitForFunction(async () => {
+    const pid = LogicLabHost.pid();
+    return (await (await fetch('/api/collab/share?pid=' + pid)).json()).share.loginRequired;
+  });
+  await O.page.uncheck('#cb-login-required');
+  await O.page.waitForFunction(async () => {
+    const pid = LogicLabHost.pid();
+    return !(await (await fetch('/api/collab/share?pid=' + pid)).json()).share.loginRequired;
+  });
+  await O.page.check('#cb-password-toggle');
+  await O.page.waitForSelector('#cb-link-pw');
+  await O.page.fill('#cb-link-pw', 'browser password 42');
+  await O.page.click('#cb-save-pw');
+  await O.page.waitForFunction(async () => {
+    const pid = LogicLabHost.pid();
+    return (await (await fetch('/api/collab/share?pid=' + pid)).json()).share.hasPassword;
+  });
+  await O.page.uncheck('#cb-password-toggle');
+  await O.page.waitForFunction(async () => {
+    const pid = LogicLabHost.pid();
+    return !(await (await fetch('/api/collab/share?pid=' + pid)).json()).share.hasPassword;
+  });
+  const anonymousResponse = await fetch(app2.url + 'api/collab/join', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ share: links.id, key: links.editKey, name: 'Anonymous check' })
+  });
+  const anonymousJoin = await anonymousResponse.json();
+  eq([anonymousResponse.status, anonymousJoin.authenticated], [200, false]);
+  await fetch(app2.url + 'api/collab/' + links.id + '/leave', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ peer: anonymousJoin.peer, token: anonymousJoin.token })
+  });
+  ok(
+    await O.page.evaluate(() => LogicLabCollab.session().authenticated),
+    'the signed-in owner is identified as authenticated'
+  );
 });
 const joinAs = async (key, name) => {
   const c = await open();
@@ -793,9 +865,14 @@ await test('push button: output is 1 only while held, and everyone sees it', asy
   );
   eq((await info(O)).val, 0, 'released');
 });
-await test('chat and voice controls are removed from collaboration', async () => {
-  eq(await O.page.locator('#cb-cht, #cb-mic, #cb-r-chat, #cb-r-mic').count(), 0);
+await test('chat and voice controls only appear for signed-in collaborators', async () => {
+  eq(await O.page.locator('#cb-cht, #cb-mic').count(), 2);
   eq(await V.page.locator('#cb-cht, #cb-mic, #cb-r-chat, #cb-r-mic').count(), 0);
+  eq(await V.page.evaluate(() => LogicLabCollab.session().authenticated), false);
+  await O.page.evaluate(() => document.getElementById('cb-cht').click());
+  ok(await O.page.isVisible('#cb-chat'), 'signed-in owner can open chat');
+  await O.page.evaluate(() => document.getElementById('cb-cx').click());
+  eq(await O.page.isVisible('#cb-chat'), false);
 });
 await test('a late joiner receives the current circuit from a peer (not only the last saved one)', async () => {
   await O.page.evaluate(() =>

@@ -113,19 +113,57 @@
               ? 40
               : Math.max(44, Math.max(nI(n), nO(n)) * 24 + 12);
   let drawingNode = null;
+  const symbolControlPort = (port) =>
+    port.kind === 'clock' ||
+    port.kind === 'enable' ||
+    port.kind === 'select' ||
+    /^(?:>|CLK|CLOCK|EN|E|CE|ENABLE|LD|LOAD|S\d*|SEL(?:ECT)?\d*)$/i.test(port.label || '');
+  function symbolBounds(note) {
+    const box = rawNBox(note),
+      muxStyle = note.symbolType === 'mux' || note.symbolType === 'demux',
+      controls =
+        muxStyle && note.layout !== 'vertical' ? (note.inputMap || []).filter(symbolControlPort) : [];
+    return {
+      box,
+      controls,
+      bodyBottom: box[3] - (controls.length ? 28 : 0)
+    };
+  }
   function symbolPort(note, input, i) {
     const list = input ? note.inputMap || [] : note.outputMap || [],
-      [x0, y0, x1, y1] = rawNBox(note),
+      geometry = symbolBounds(note),
+      [x0, y0, x1] = geometry.box,
+      y1 = geometry.bodyBottom,
       vertical = note.layout == 'vertical',
-      count = list.length;
+      muxStyle = note.symbolType === 'mux' || note.symbolType === 'demux',
+      controls = geometry.controls,
+      isControl = input && controls.includes(list[i]),
+      dataPins = input && controls.length ? list.filter((port) => !symbolControlPort(port)) : list,
+      index = isControl ? controls.indexOf(list[i]) : dataPins.indexOf(list[i]),
+      count = isControl ? controls.length : dataPins.length;
     if (!count) return null;
-    const point = input
-      ? vertical
-        ? { x: x0 + ((i + 1) * (x1 - x0)) / (count + 1), y: y0 }
-        : { x: x0, y: y0 + ((i + 1) * (y1 - y0)) / (count + 1) }
-      : vertical
-        ? { x: x0 + ((i + 1) * (x1 - x0)) / (count + 1), y: y1 }
-        : { x: x1, y: y0 + ((i + 1) * (y1 - y0)) / (count + 1) };
+    const inset = Math.min(20, (x1 - x0) * 0.16, (y1 - y0) * 0.2),
+      narrowSide = note.symbolType === 'mux' ? 'right' : 'left',
+      narrow = muxStyle && (input ? 'left' : 'right') === narrowSide,
+      sideTop = narrow ? y0 + inset : y0,
+      sideBottom = narrow ? y1 - inset : y1,
+      point = isControl
+        ? {
+            x:
+              (note.symbolType === 'demux' ? x0 + inset : x0) +
+              ((index + 1) *
+                ((note.symbolType === 'mux' ? x1 - inset : x1) -
+                  (note.symbolType === 'demux' ? x0 + inset : x0))) /
+                (count + 1),
+            y: y1
+          }
+        : input
+          ? vertical
+            ? { x: x0 + ((index + 1) * (x1 - x0)) / (count + 1), y: y0 }
+            : { x: x0, y: sideTop + ((index + 1) * (sideBottom - sideTop)) / (count + 1) }
+          : vertical
+            ? { x: x0 + ((index + 1) * (x1 - x0)) / (count + 1), y: y1 }
+            : { x: x1, y: sideTop + ((index + 1) * (sideBottom - sideTop)) / (count + 1) };
     const angle = ((note.rot || 0) * Math.PI) / 180,
       cx = (x0 + x1) / 2,
       cy = (y0 + y1) / 2,
@@ -3928,7 +3966,8 @@
   }
   let simplifyIds = [],
     symEditingId = null,
-    symDraft = { inputMap: [], outputMap: [] };
+    symDraft = { inputMap: [], outputMap: [] },
+    symMode = 'auto';
   function simplifyOptions(ids) {
     return ids.map((id) => idm.get(id)).filter(Boolean);
   }
@@ -3957,7 +3996,14 @@
             : node.type === 'LED' || node.type === 'METER'
               ? node.name || 'OUT'
               : raw || (input ? 'IN' : 'OUT') + (pin + 1),
-      kind: clock ? 'clock' : /^(EN|E|CE|ENABLE|LD|LOAD|T)$/i.test(raw) ? 'enable' : '',
+      kind: clock
+        ? 'clock'
+        : /^(EN|E|CE|ENABLE|LD|LOAD|T)$/i.test(raw)
+          ? 'enable'
+          : /^S\d*$/i.test(raw)
+            ? 'select'
+            : '',
+      edge: node.trig === 'F' ? 'falling' : 'rising',
       activeLow: /[̅̄]|^!/.test(raw)
     };
   }
@@ -3969,7 +4015,20 @@
         if (!list.some((item) => item.node == port.node && item.pin == port.pin)) list.push(port);
       };
     selected.forEach((node) => {
-      if (node.type === 'IN' || node.type === 'CLK') pushUnique(inputMap, defaultSymbolPin(node, 0, false));
+      if (node.type === 'IN' || node.type === 'CLK') {
+        const source = defaultSymbolPin(node, 0, false);
+        if (node.type === 'CLK') {
+          const clockTarget = wires
+            .filter((wire) => wire.a == node.id && wire.ap === 0 && ids.has(wire.b))
+            .map((wire) => {
+              const target = idm.get(wire.b);
+              return target && DEF[target.type].ins[wire.bp] === '>' ? target : null;
+            })
+            .find(Boolean);
+          if (clockTarget) source.edge = clockTarget.trig === 'F' ? 'falling' : 'rising';
+        }
+        pushUnique(inputMap, source);
+      }
       for (let pin = 0; pin < nI(node); pin++) {
         const incoming = wires.filter((wire) => wire.b == node.id && wire.bp == pin),
           hasInternal = incoming.some((wire) => ids.has(wire.a)),
@@ -4011,8 +4070,14 @@
       outputs = $('#symout');
     inputs.max = inputOptions.length;
     outputs.max = outputOptions.length;
-    inputs.value = Math.min(Number(inputs.value), inputOptions.length);
-    outputs.value = Math.min(Number(outputs.value), outputOptions.length);
+    inputs.value = symDraft.inputMap.length;
+    outputs.value = symDraft.outputMap.length;
+    inputs.readOnly = outputs.readOnly = symMode === 'manual';
+    $('#symmanual').hidden = symMode !== 'manual';
+    $('#symauto').hidden = symMode !== 'auto';
+    document
+      .querySelectorAll('input[name="symmode"]')
+      .forEach((radio) => (radio.checked = radio.value === symMode));
     const map = $('#symmap');
     map.innerHTML = '';
     const addSelects = (count, label, options, key) => {
@@ -4035,6 +4100,10 @@
         row.append(text);
         select.required = true;
         select.dataset.index = String(i);
+        const unmapped = document.createElement('option');
+        unmapped.value = '';
+        unmapped.textContent = 'Select circuit pin…';
+        select.append(unmapped);
         options.forEach((option, j) => {
           const item = document.createElement('option');
           item.value = option.value;
@@ -4042,6 +4111,7 @@
           select.append(item);
           if (
             prior &&
+            !prior.manualUnmapped &&
             prior.node == option.port.node &&
             prior.pin == option.port.pin &&
             (prior.direction || (key === 'inputMap' ? 'input' : 'output')) === option.port.direction
@@ -4053,7 +4123,7 @@
         pinLabel.type = 'text';
         pinLabel.maxLength = 16;
         pinLabel.placeholder = 'Pin label';
-        pinLabel.value = prior?.label || selected?.label || '';
+        pinLabel.value = prior?.manualUnmapped ? prior.label : prior?.label || selected?.label || '';
         pinLabel.dataset.index = String(i);
         activeLow.type = 'checkbox';
         activeLow.checked = !!prior?.activeLow || (!prior && !!selected?.activeLow);
@@ -4065,8 +4135,13 @@
           if (port) {
             pinLabel.value = port.label;
             activeLow.checked = !!port.activeLow;
+          } else {
+            pinLabel.value = '';
+            activeLow.checked = false;
           }
-          symDraft[key][i] = { ...(port || {}), label: pinLabel.value, activeLow: activeLow.checked };
+          symDraft[key][i] = port
+            ? { ...port, label: pinLabel.value, activeLow: activeLow.checked }
+            : { manualUnmapped: true, label: '', activeLow: false };
         };
         pinLabel.oninput = activeLow.onchange = () => {
           const port = options.find((option) => option.value === select.value)?.port;
@@ -4075,14 +4150,23 @@
         };
         const initial = options.find((option) => option.value === select.value)?.port;
         if (initial && !prior) symDraft[key][i] = { ...initial };
-        row.append(select, pinLabel, activeLowLabel);
+        const remove = document.createElement('button');
+        remove.type = 'button';
+        remove.className = 'sym-map-remove';
+        remove.textContent = '×';
+        remove.title = 'Remove this symbol pin';
+        remove.setAttribute('aria-label', 'Remove ' + (key === 'inputMap' ? 'input ' : 'output ') + (i + 1));
+        remove.hidden = symMode !== 'manual';
+        remove.onclick = () => {
+          symDraft[key].splice(i, 1);
+          updateSymbolMappingForm();
+        };
+        row.append(select, pinLabel, activeLowLabel, remove);
         map.append(row);
       }
     };
-    addSelects(Number(inputs.value), 'Input pins', inputOptions, 'inputMap');
-    addSelects(Number(outputs.value), 'Output pins', outputOptions, 'outputMap');
-    symDraft.inputMap.length = Number(inputs.value);
-    symDraft.outputMap.length = Number(outputs.value);
+    addSelects(symDraft.inputMap.length, 'Input pins', inputOptions, 'inputMap');
+    addSelects(symDraft.outputMap.length, 'Output pins', outputOptions, 'outputMap');
   }
   function openSimplifyDialog() {
     const selected = [...sel];
@@ -4094,9 +4178,8 @@
       return toast('The selected parts have no mappable pins.', 'warn');
     $('#symname').value = 'Custom circuit';
     $('#symtype').value = 'generic';
-    $('#symin').value = mapped.inputMap.length;
-    $('#symout').value = mapped.outputMap.length;
     symDraft = mapped;
+    symMode = 'auto';
     $('#symdlg h3').textContent = 'Simplify selected circuit';
     $('#symcreate').textContent = 'Create symbol';
     updateSymbolMappingForm();
@@ -4122,8 +4205,7 @@
     };
     $('#symname').value = note.s || 'Symbol';
     $('#symtype').value = SYMBOL_TYPES[note.symbolType] ? note.symbolType : 'generic';
-    $('#symin').value = symDraft.inputMap.length;
-    $('#symout').value = symDraft.outputMap.length;
+    symMode = note.mappingMode === 'manual' ? 'manual' : 'auto';
     $('#symlayout').value = note.layout === 'vertical' ? 'vertical' : 'horizontal';
     $('#symfav').checked = false;
     $('#symdlg h3').textContent = 'Edit symbol mapping';
@@ -4133,8 +4215,26 @@
   }
   $('#symauto').onclick = () => {
     symDraft = autoSymbolMaps(simplifyOptions(simplifyIds));
-    $('#symin').value = symDraft.inputMap.length;
-    $('#symout').value = symDraft.outputMap.length;
+    updateSymbolMappingForm();
+  };
+  document.querySelectorAll('input[name="symmode"]').forEach((radio) =>
+    radio.addEventListener('change', () => {
+      if (!radio.checked) return;
+      symMode = radio.value;
+      if (symMode === 'auto') symDraft = autoSymbolMaps(simplifyOptions(simplifyIds));
+      updateSymbolMappingForm();
+    })
+  );
+  $('#symaddinput').onclick = () => {
+    if (symDraft.inputMap.length >= Number($('#symin').max))
+      return toast('There are no more circuit input pins to map.', 'info');
+    symDraft.inputMap.push({ manualUnmapped: true, label: '', activeLow: false });
+    updateSymbolMappingForm();
+  };
+  $('#symaddoutput').onclick = () => {
+    if (symDraft.outputMap.length >= Number($('#symout').max))
+      return toast('There are no more circuit output pins to map.', 'info');
+    symDraft.outputMap.push({ manualUnmapped: true, label: '', activeLow: false });
     updateSymbolMappingForm();
   };
   function createSymbolFromDialog() {
@@ -4147,7 +4247,12 @@
       outputs = Number($('#symout').value),
       inputMap = symDraft.inputMap.slice(0, inputs),
       outputMap = symDraft.outputMap.slice(0, outputs);
-    if (inputMap.length != inputs || outputMap.length != outputs || (!inputs && !outputs))
+    if (
+      inputMap.length != inputs ||
+      outputMap.length != outputs ||
+      (!inputs && !outputs) ||
+      [...inputMap, ...outputMap].some((port) => !port || !idm.has(port.node))
+    )
       return toast('Map every symbol pin to an internal circuit pin.', 'warn');
     const distinctPins = (pins) =>
       new Set(pins.map((m) => m.node + ':' + m.direction + ':' + m.pin)).size == pins.length;
@@ -4157,7 +4262,11 @@
       [boundX0, boundY0, boundX1, boundY1] = existing ? rawNBox(existing) : bounds,
       vertical = $('#symlayout').value === 'vertical',
       minWidth = vertical ? Math.max(100, (Math.max(inputs, outputs) + 1) * 18) : 120,
-      minHeight = vertical ? 90 : Math.max(80, (Math.max(inputs, outputs) + 1) * 18),
+      muxControls =
+        ($('#symtype').value === 'mux' || $('#symtype').value === 'demux') && !vertical
+          ? inputMap.filter(symbolControlPort).length
+          : 0,
+      minHeight = Math.max(vertical ? 90 : 80, (Math.max(inputs, outputs) + 1) * 18 + (muxControls ? 34 : 0)),
       width = Math.max(boundX1 - boundX0 + (existing ? 0 : 40), minWidth),
       height = Math.max(boundY1 - boundY0 + (existing ? 0 : 40), minHeight),
       centerX = (boundX0 + boundX1) / 2,
@@ -4180,6 +4289,7 @@
       s: $('#symname').value.trim() || 'Symbol',
       symbolType: $('#symtype').value,
       layout: $('#symlayout').value,
+      mappingMode: symMode,
       inputMap: inputMap.map((port) => ({ ...port })),
       outputMap: outputMap.map((port) => ({ ...port }))
     });
@@ -6496,9 +6606,11 @@
           x.textBaseline = 'top';
           x.fillText(a.s, a.x0, a.y0);
         } else if (a.t == 'symbol') {
-          const b = rawNBox(a),
+          const geometry = symbolBounds(a),
+            b = geometry.box,
             w = b[2] - b[0],
-            h = b[3] - b[1],
+            bodyBottom = geometry.bodyBottom,
+            h = bodyBottom - b[1],
             symbolType = a.symbolType || 'generic',
             title = SYMBOL_TYPES[symbolType] || a.s || 'Symbol';
           x.fillStyle = a.fc || cs('--pn');
@@ -6506,17 +6618,17 @@
           x.lineWidth = Math.max(2.5, a.w || 2.5);
           x.beginPath();
           if (symbolType === 'mux' || symbolType === 'demux') {
-            const inset = Math.min(20, w * 0.16);
+            const inset = Math.min(20, w * 0.16, h * 0.2);
             if (symbolType === 'mux') {
               x.moveTo(b[0], b[1]);
-              x.lineTo(b[2] - inset, b[1]);
-              x.lineTo(b[2], b[3]);
-              x.lineTo(b[0], b[3]);
+              x.lineTo(b[2], b[1] + inset);
+              x.lineTo(b[2], bodyBottom - inset);
+              x.lineTo(b[0], bodyBottom);
             } else {
-              x.moveTo(b[0] + inset, b[1]);
+              x.moveTo(b[0], b[1] + inset);
               x.lineTo(b[2], b[1]);
-              x.lineTo(b[2], b[3]);
-              x.lineTo(b[0] + inset, b[3]);
+              x.lineTo(b[2], bodyBottom);
+              x.lineTo(b[0], bodyBottom - inset);
             }
             x.closePath();
           } else x.roundRect(b[0], b[1], w, h, Math.min(14, h / 5));
@@ -6535,9 +6647,38 @@
             b[0] + w / 2,
             b[1] + h / 2 - (a.inputMap?.some((port) => port.kind === 'clock') ? 6 : 0)
           );
-          if ((a.inputMap || []).some((port) => port.kind === 'clock')) {
-            x.font = '12px system-ui,sans-serif';
-            x.fillText('⌜‾ edge ↑', b[0] + w / 2, b[3] - 13);
+          const clockPort =
+            (a.inputMap || []).find((port) => port.kind === 'clock' && port.direction === 'input') ||
+            (a.inputMap || []).find((port) => port.kind === 'clock');
+          if (clockPort) {
+            const edge = clockPort.edge === 'falling' ? 'falling' : 'rising',
+              badgeY = bodyBottom - 13;
+            x.fillStyle = a.fc || cs('--pn');
+            x.strokeStyle = cs('--bd');
+            x.lineWidth = 1;
+            x.beginPath();
+            x.roundRect(b[0] + w / 2 - 31, badgeY - 9, 62, 18, 5);
+            x.fill();
+            x.stroke();
+            x.strokeStyle = cs('--mu');
+            x.lineWidth = 1.4;
+            x.beginPath();
+            if (edge === 'rising') {
+              x.moveTo(b[0] + w / 2 - 26, badgeY + 4);
+              x.lineTo(b[0] + w / 2 - 20, badgeY + 4);
+              x.lineTo(b[0] + w / 2 - 20, badgeY - 4);
+              x.lineTo(b[0] + w / 2 - 14, badgeY - 4);
+            } else {
+              x.moveTo(b[0] + w / 2 - 26, badgeY - 4);
+              x.lineTo(b[0] + w / 2 - 20, badgeY - 4);
+              x.lineTo(b[0] + w / 2 - 20, badgeY + 4);
+              x.lineTo(b[0] + w / 2 - 14, badgeY + 4);
+            }
+            x.stroke();
+            x.fillStyle = cs('--mu');
+            x.font = '10px system-ui,sans-serif';
+            x.textAlign = 'left';
+            x.fillText(edge === 'rising' ? 'edge ↑' : 'edge ↓', b[0] + w / 2 - 10, badgeY);
           }
           [
             ...(a.inputMap || []).map((port, i) => [true, i, port]),
@@ -6546,9 +6687,17 @@
             const p = symbolPort(a, input, i);
             const port = (input ? a.inputMap : a.outputMap)[i],
               vertical = a.layout == 'vertical',
-              label = port.label || (input ? 'I' : 'O') + (i + 1);
-            x.fillStyle = a.fc || cs('--pn');
-            x.strokeStyle = a.bc || cs('--ac');
+              control =
+                (a.symbolType === 'mux' || a.symbolType === 'demux') &&
+                !vertical &&
+                input &&
+                symbolControlPort(port),
+              label = port.label || (input ? 'I' : 'O') + (i + 1),
+              mappedNode = idm.get(port.node),
+              mappedOutput = port.direction ? port.direction === 'output' : !input,
+              value = mappedNode && (mappedOutput ? mappedNode.o[port.pin] : val(mappedNode, port.pin));
+            x.fillStyle = value ? cs('--hi') : a.fc || cs('--pn');
+            x.strokeStyle = value ? cs('--hi') : a.bc || cs('--ac');
             x.lineWidth = 2;
             x.beginPath();
             x.arc(p.x, p.y, 5, 0, Math.PI * 2);
@@ -6566,8 +6715,9 @@
             x.font = '11px system-ui,sans-serif';
             x.textAlign = vertical ? 'center' : input ? 'right' : 'left';
             x.textBaseline = 'middle';
-            const labelX = vertical ? p.x : p.x + (input ? -9 : 9),
-              labelY = vertical ? p.y + (input ? -9 : 9) : p.y;
+            const labelX = control ? p.x : vertical ? p.x : p.x + (input ? -9 : 9),
+              labelY = control ? p.y + 13 : vertical ? p.y + (input ? -9 : 9) : p.y;
+            x.textBaseline = control ? 'top' : 'middle';
             x.fillText(label, labelX, labelY);
             if (port.activeLow) {
               const tw = x.measureText(label).width;
@@ -6914,8 +7064,17 @@
     $('#exdlg').close();
     expImg(pdf, options);
   });
-  $('#symin').oninput = updateSymbolMappingForm;
-  $('#symout').oninput = updateSymbolMappingForm;
+  const resizeAutoSymbolMap = (key, input) => {
+    const detected = autoSymbolMaps(simplifyOptions(simplifyIds))[key],
+      count = Math.max(0, Math.min(Number(input.max), Number(input.value) || 0)),
+      next = symDraft[key].slice(0, count);
+    while (next.length < count)
+      next.push(detected[next.length] || { manualUnmapped: true, label: '', activeLow: false });
+    symDraft[key] = next;
+    updateSymbolMappingForm();
+  };
+  $('#symin').oninput = (e) => resizeAutoSymbolMap('inputMap', e.currentTarget);
+  $('#symout').oninput = (e) => resizeAutoSymbolMap('outputMap', e.currentTarget);
   $('#symform').addEventListener('submit', (e) => {
     if (!e.submitter || e.submitter.value != 'create') return;
     e.preventDefault();

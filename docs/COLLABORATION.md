@@ -7,8 +7,8 @@
   - **Only you can access** (default; nobody can open it)
   - **Anyone with the link can view**: they see the circuit, run it, press switches and push buttons on their own screen. They cannot change it.
   - **Anyone with the link can edit**: they change the circuit together with you, live.
-  Link access is open by default; adding a password makes sign-in and the password required. Email invitations are private to the invited account email: invitees sign in or create an account with that same email. The Share panel lists invited emails and can revoke them; **Email** opens the local mail app with the invitation link. **Copy link** copies a collaboration link. *More → Reset link* makes a new link (the old one stops working and people are disconnected); *Stop sharing* removes links and invitations.
-- While a session is live a small bar floats at the top of the canvas: who is here (avatars, a green ring while someone talks), 🎙 microphone, 💬 chat. People's cursors are shown with their name.
+  Link access is open by default. The owner can require sign-in and can independently enable password protection; password-protected links also require sign-in. Email invitations are private to the invited account email: invitees sign in or create an account with that same email. The Share panel lists invited emails and can revoke them; **Email** opens the local mail app with the invitation link. **Copy invitation** copies a collaboration link. *More → Reset link* makes a new link (the old one stops working and people are disconnected); *Stop sharing* removes links and invitations.
+- While a session is live a small bar floats at the top of the canvas. Signed-in participants can use 🎙 microphone, 💬 chat, and see one another's named cursors. Anonymous participants can still view or edit according to link access, but do not get chat, voice, or cursor sharing.
 - **Version history** (also in the Share box): versions are saved automatically (at most every 5-10 minutes while there are changes) and you can save a named one. Restoring keeps the current circuit in history first and can be undone with Ctrl+Z. Last 50 versions are kept.
 - **Push button** (palette → Inputs & Outputs): a separate part. Output is 1 only while it is held down; it is never stuck on. The normal **Switch** and the **power button** work as before.
 
@@ -30,6 +30,7 @@ Nothing is broken if MongoDB is not set up: everything works from D1 exactly as 
 - **Each browser runs its own simulation.** Switch and button changes by editors are shared; the clock phase and waveform history can differ slightly between people. Power, pause and speed are personal.
 - **Undo** covers your own changes. When someone else edits, your undo list is cleared, so you can never undo *their* work by accident.
 - **Permissions** are enforced twice: the server refuses saves from view-only people, and every browser ignores edits sent by anyone whose role (given by the server) is *view*.
+- **Login and live interaction** are enforced separately: the owner can require sign-in to join; chat, voice, and cursor sharing are available only when both participants are signed in, even if anonymous link access is allowed.
 - The person who joined *later* starts from the latest saved copy and then receives the live state from a connected editor.
 - Part names (A, B, C...) can repeat when two people add parts at the same moment; rename if it matters.
 - **Voice and cross-firewall connections.** Browsers connect directly using free public STUN servers. Most home and office networks work. Some strict networks (symmetric NAT, some mobile carriers) cannot connect directly; the person then shows a red dot ("Can't connect"). Fix: add a TURN relay (below). Voice needs https and a microphone permission.
@@ -72,4 +73,4 @@ Until the migration is applied, Share shows no link and saving works as before. 
 
 ## Tests
 
-`npm run test:collab` runs the merge engine (including random three-person edit streams), the share/join/history/MongoDB API against a real SQLite database, and three real browsers editing one circuit over WebRTC (join, view-only, push button, chat, voice with a fake microphone, history restore). `node tests/pushbutton.test.mjs` covers the push button.
+`npm run test:collab` runs the merge engine (including random three-person edit streams), the share/join/history/MongoDB API against a real SQLite database, and three real browsers editing one circuit over WebRTC (join, view-only, push button, history restore). `node tests/pushbutton.test.mjs` covers the push button.

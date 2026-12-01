@@ -65,7 +65,7 @@ const mint = async (env, room, peer, role) =>
 async function who(env, room, body) {
   if (!ROOM.test(room) || !body || typeof body.peer !== 'string' || typeof body.token !== 'string')
     return fail(400, 'Bad request.');
-  const p = await env.DB.prepare('SELECT peer,name,role,slot,seen FROM peers WHERE room=? AND peer=?')
+  const p = await env.DB.prepare('SELECT peer,name,role,slot,seen,user_id FROM peers WHERE room=? AND peer=?')
     .bind(room, body.peer)
     .first();
   if (!p) return fail(410, 'Your session ended. Open the link again.');
@@ -105,10 +105,12 @@ async function iceServers(env) {
 
 const roster = async (env, room) =>
   (
-    await env.DB.prepare('SELECT peer,name,role,slot FROM peers WHERE room=? AND seen>? ORDER BY slot')
+    await env.DB.prepare(
+      'SELECT peer,name,role,slot,user_id FROM peers WHERE room=? AND seen>? ORDER BY slot'
+    )
       .bind(room, Date.now() - STALE_MS)
       .all()
-  ).results;
+  ).results.map(({ user_id, ...p }) => ({ ...p, authenticated: !!user_id }));
 
 /* ---- share links (owner, signed in) ---- */
 const links = async (env, r) => ({
@@ -117,6 +119,7 @@ const links = async (env, r) => ({
   editKey: await unseal(env, r.edit_key),
   viewOn: !!r.view_on,
   editOn: !!r.edit_on,
+  loginRequired: !!r.login_required,
   hasPassword: !!r.password_hash,
   pid: r.pid
 });
@@ -193,14 +196,16 @@ async function shareAdmin(request, env, me, method, url) {
     case 'toggle': {
       if (!r) return fail(404, 'This project is not shared.');
       const viewOn = body.viewOn === undefined ? !!r.view_on : !!body.viewOn,
-        editOn = body.editOn === undefined ? !!r.edit_on : !!body.editOn;
-      await env.DB.prepare('UPDATE shares SET view_on=?, edit_on=? WHERE id=?')
-        .bind(+viewOn, +editOn, r.id)
+        editOn = body.editOn === undefined ? !!r.edit_on : !!body.editOn,
+        loginRequired = body.loginRequired === undefined ? !!r.login_required : !!body.loginRequired;
+      await env.DB.prepare('UPDATE shares SET view_on=?, edit_on=?, login_required=? WHERE id=?')
+        .bind(+viewOn, +editOn, +loginRequired, r.id)
         .run();
       const off = [];
       if (!viewOn) off.push('view');
       if (!editOn) off.push('edit');
       if (off.length) await kick(off).run();
+      if (loginRequired) await kick(['view', 'edit']).run();
       return json({ share: await shareDetails(env, await shareOf(env, me.id, pid)) });
     }
     case 'password': {
@@ -209,6 +214,7 @@ async function shareAdmin(request, env, me, method, url) {
       if (password && !validPassword(password)) return fail(400, 'Password must be 8 to 128 characters.');
       const record = password ? await makePasswordRecord(password) : '';
       await env.DB.prepare('UPDATE shares SET password_hash=? WHERE id=?').bind(record, r.id).run();
+      if (password) await kick(['view', 'edit']).run();
       return json({ share: await shareDetails(env, await shareOf(env, me.id, pid)) });
     }
     case 'invite': {
@@ -307,6 +313,7 @@ async function enter(env, share, role, name, userId = null) {
         role,
         slot,
         name,
+        authenticated: !!userId,
         title: proj.name,
         doc: proj.doc,
         updated: proj.updated,
@@ -326,18 +333,20 @@ async function joinWithKey(request, env, getMe) {
   if (typeof body.share !== 'string' || typeof body.key !== 'string' || !ROOM.test(body.share)) return gone();
   const r = await env.DB.prepare('SELECT * FROM shares WHERE id=?').bind(body.share).first();
   if (!r) return gone();
+  let role = null;
+  if (r.edit_on && safeEq(body.key, await unseal(env, r.edit_key))) role = 'edit';
+  else if (r.view_on && safeEq(body.key, await unseal(env, r.view_key))) role = 'view';
+  if (!role) return gone();
+  const me = await getMe();
+  if (r.login_required && !me) return fail(401, 'Sign in to open this collaboration link.');
   if (r.password_hash) {
-    if (!(await getMe())) return fail(401, 'Sign in to open a password-protected collaboration link.');
+    if (!me) return fail(401, 'Sign in to open a password-protected collaboration link.');
     if (typeof body.password !== 'string' || !body.password)
       return fail(401, 'Enter the password for this collaboration link.');
     if (!(await checkPassword(body.password, r.password_hash)))
       return fail(403, 'That collaboration password is incorrect.');
   }
-  let role = null;
-  if (r.edit_on && safeEq(body.key, await unseal(env, r.edit_key))) role = 'edit';
-  else if (r.view_on && safeEq(body.key, await unseal(env, r.view_key))) role = 'view';
-  if (!role) return gone();
-  return enter(env, r, role, cleanName(body.name, 'Guest'));
+  return enter(env, r, role, cleanName(body.name, 'Guest'), me && me.id);
 }
 
 async function joinInvite(request, env, me) {

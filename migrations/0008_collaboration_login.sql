@@ -1,0 +1,1 @@
+ALTER TABLE shares ADD COLUMN login_required INTEGER NOT NULL DEFAULT 0;

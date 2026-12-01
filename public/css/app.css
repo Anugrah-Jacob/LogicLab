@@ -308,7 +308,7 @@ main[data-n='2'] #pcb {
 #symdlg form,
 #symdlg #symmap {
   display: grid;
-  gap: 12px;
+  gap: 16px;
 }
 #symdlg h3 {
   margin: 0;
@@ -331,17 +331,17 @@ main[data-n='2'] #pcb {
 #symdlg .sym-counts {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
+  gap: 14px 16px;
 }
 #symdlg .sym-counts label:last-child {
   grid-column: 1 / -1;
 }
 #symdlg .sym-map-row {
   display: grid;
-  grid-template-columns: minmax(94px, auto) minmax(120px, 1fr) minmax(80px, auto);
-  gap: 8px;
+  grid-template-columns: minmax(90px, auto) minmax(120px, 1fr) minmax(90px, 1fr) auto auto;
+  gap: 10px;
   align-items: center;
-  padding: 8px;
+  padding: 10px;
   border: 1px solid var(--bd);
   border-radius: 9px;
   background: color-mix(in srgb, var(--bg) 60%, var(--pn));
@@ -360,6 +360,44 @@ main[data-n='2'] #pcb {
   gap: 5px;
   white-space: nowrap;
 }
+#symdlg .sym-map-remove {
+  min-width: 32px;
+  padding: 5px 8px;
+  color: var(--mu);
+}
+#symdlg .sym-mode {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 18px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--bd);
+  border-radius: 9px;
+}
+#symdlg .sym-mode legend {
+  padding: 0 5px;
+  font-weight: 600;
+}
+#symdlg .sym-mode label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+#symdlg .sym-map-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+#symdlg .sym-help {
+  margin: -4px 0 0;
+  line-height: 1.5;
+}
+#symdlg .sym-map-title {
+  margin: 8px 0 0;
+}
+#symdlg input[readonly] {
+  opacity: 0.72;
+}
 #symdlg .sym-active-low input {
   margin: 0;
 }
@@ -375,6 +413,21 @@ main[data-n='2'] #pcb {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+}
+@media (max-width: 520px) {
+  #symdlg .sym-map-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  #symdlg .sym-map-row > span,
+  #symdlg .sym-map-row > select,
+  #symdlg .sym-map-row > input[type='text'],
+  #symdlg .sym-map-row > .sym-active-low {
+    grid-column: 1;
+  }
+  #symdlg .sym-map-row > .sym-map-remove {
+    grid-column: 2;
+    grid-row: 1;
+  }
 }
 #symdlg .sym-map-title,
 #repldlg .sym-map-title {
@@ -890,7 +943,17 @@ button.pr:hover {
     padding: 10px;
   }
   .rr {
-    grid-template-columns: 70px 1fr 36px;
+    grid-template-columns: 72px minmax(0, 1fr) 36px;
+    gap: 10px;
+  }
+  .rr img {
+    width: 100%;
+    height: 56px;
+    box-sizing: border-box;
+  }
+  .rr b {
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
   .rr span {
     display: none;
@@ -2269,9 +2332,13 @@ footer {
   body {
     padding-bottom: 0;
   }
+  :root {
+    --mobile-nav-height: 84px;
+    --mobile-draw-height: 58px;
+  }
   header {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-columns: auto minmax(58px, 1fr) auto;
     flex-wrap: nowrap;
     gap: 6px;
     align-items: center;
@@ -2287,6 +2354,10 @@ footer {
     min-width: 0;
     order: 2;
   }
+  #pn {
+    box-sizing: border-box;
+    min-width: 0;
+  }
   header .lgo {
     width: 38px;
   }
@@ -2300,7 +2371,7 @@ footer {
     order: 3;
     display: flex;
     justify-content: flex-end;
-    flex: 0 0 auto;
+    flex: none;
     width: auto;
     gap: 4px;
     margin-left: 0;
@@ -2328,10 +2399,16 @@ footer {
   }
   .hr > button,
   .hr > .dd > button {
-    width: 100%;
+    flex: 0 0 auto;
+    width: auto;
     padding-right: 4px;
     padding-left: 4px;
     white-space: nowrap;
+  }
+  .hr #undo,
+  .hr #redo {
+    width: 36px;
+    min-width: 36px;
   }
   header .seg {
     display: none;
@@ -2351,9 +2428,10 @@ footer {
     position: fixed;
     left: 8px;
     right: 8px;
-    bottom: 84px;
+    bottom: calc(var(--mobile-nav-height) + var(--mobile-draw-height) + env(safe-area-inset-bottom, 0px));
     top: auto;
-    height: 50vh;
+    height: min(50vh, calc(100dvh - var(--mobile-nav-height) - var(--mobile-draw-height) - 180px));
+    max-height: calc(100dvh - var(--mobile-nav-height) - var(--mobile-draw-height) - 180px);
     width: auto;
     margin: 0;
     z-index: 55;
@@ -2374,8 +2452,9 @@ footer {
     position: fixed;
     left: 8px;
     right: 8px;
-    bottom: 84px;
-    height: 42vh;
+    bottom: calc(var(--mobile-nav-height) + var(--mobile-draw-height) + env(safe-area-inset-bottom, 0px));
+    height: min(42vh, calc(100dvh - var(--mobile-nav-height) - var(--mobile-draw-height) - 180px));
+    max-height: calc(100dvh - var(--mobile-nav-height) - var(--mobile-draw-height) - 180px);
     margin: 0;
     z-index: 55;
     transform: translateY(130%);
@@ -2538,7 +2617,7 @@ footer {
   }
   #wl {
     flex-direction: column;
-    overflow: auto;
+    overflow: hidden;
   }
   #wl aside {
     width: auto;
@@ -2562,8 +2641,9 @@ footer {
     padding: 10px;
   }
   #wmain {
-    padding: 12px 14px 30px;
-    overflow: visible;
+    padding: 12px 14px calc(30px + var(--mobile-nav-height) + env(safe-area-inset-bottom, 0px));
+    overflow-x: hidden;
+    overflow-y: auto;
   }
   .hi {
     display: none;
@@ -2906,6 +2986,51 @@ body:has(.rzh.drag) {
     sans-serif;
   text-align: center;
   font-style: normal;
+}
+.cb-access-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--bd);
+  border-radius: 10px;
+}
+.cb-access-settings > label {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  color: var(--tx);
+  font:
+    500 13px/1.4 system-ui,
+    sans-serif;
+  cursor: pointer;
+}
+.cb-access-settings input[type='checkbox'] {
+  margin: 2px 0 0;
+  accent-color: var(--ac);
+}
+.cb-password-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 2px;
+}
+.cb-password-controls input {
+  flex: 1 1 100%;
+  min-width: 0;
+  height: 38px;
+  padding: 0 11px;
+  border: 1px solid var(--bd);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--tx);
+  font:
+    14px system-ui,
+    sans-serif;
+}
+.cb-unread {
+  pointer-events: none;
 }
 #cb-pop {
   position: fixed;
@@ -3623,7 +3748,7 @@ body.ro main {
 }
 @media (max-width: 360px) {
   header {
-    grid-template-columns: 32px minmax(0, 1fr) auto;
+    grid-template-columns: 32px minmax(48px, 1fr) auto;
     gap: 4px;
     padding-right: 6px;
     padding-left: 6px;
@@ -3886,12 +4011,13 @@ body.wl-open footer {
     overflow: hidden;
   }
   body.wl-open #wl {
-    padding-bottom: 82px;
+    padding-bottom: 0;
   }
   #wl {
     display: flex;
     flex-direction: column;
-    overflow: auto;
+    box-sizing: border-box;
+    overflow: hidden;
     overscroll-behavior: contain;
   }
   #wl aside {
@@ -3948,11 +4074,14 @@ body.wl-open footer {
     text-align: center;
   }
   #wmain {
-    flex: 1 0 auto;
+    flex: 1 1 0;
     width: 100%;
     box-sizing: border-box;
-    padding: 14px 14px 34px;
-    overflow: visible;
+    min-height: 0;
+    padding: 14px 14px calc(34px + var(--mobile-nav-height) + env(safe-area-inset-bottom, 0px));
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
   }
   .wtop {
     position: sticky;
@@ -3993,6 +4122,19 @@ body.wl-open footer {
   #wbn .pr {
     flex: none;
     padding: 8px 10px;
+  }
+  .rr {
+    grid-template-columns: 72px minmax(0, 1fr) 36px;
+    gap: 10px;
+  }
+  .rr img {
+    width: 100%;
+    height: 56px;
+    box-sizing: border-box;
+  }
+  .rr b {
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
   .hero {
     display: block;

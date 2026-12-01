@@ -116,7 +116,7 @@
         }
       ]
     </script>
-    <link rel="stylesheet" href="css/app.css?v=50e3dd76d329" />
+    <link rel="stylesheet" href="css/app.css?v=76f2ad242f80" />
   </head>
   <body>
     <svg width="0" height="0" style="position: absolute" aria-hidden="true" focusable="false">
@@ -475,8 +475,8 @@
               <option value="counter">Counter</option>
             </select>
           </label>
-          <label>Input pins <input id="symin" type="number" min="0" max="64" value="0" /></label>
-          <label>Output pins <input id="symout" type="number" min="0" max="64" value="1" /></label>
+          <label>Input pins <input id="symin" type="number" min="0" max="64" value="0" readonly /></label>
+          <label>Output pins <input id="symout" type="number" min="0" max="64" value="1" readonly /></label>
           <label
             >Pin arrangement
             <select id="symlayout">
@@ -485,8 +485,19 @@
             </select>
           </label>
         </div>
-        <button type="button" class="btn sm" id="symauto">Auto-map external inputs and outputs</button>
-        <p class="mu">Select a pin mapping and edit its label. Clock pins are detected and shown with an edge marker.</p>
+        <fieldset class="sym-mode">
+          <legend>Pin mapping</legend>
+          <label><input type="radio" name="symmode" value="auto" checked /> Automatic</label>
+          <label><input type="radio" name="symmode" value="manual" /> Manual</label>
+        </fieldset>
+        <div class="sym-map-actions" id="symmanual" hidden>
+          <button type="button" class="btn sm" id="symaddinput">+ Add input pin</button>
+          <button type="button" class="btn sm" id="symaddoutput">+ Add output pin</button>
+        </div>
+        <button type="button" class="btn sm" id="symauto">Detect pins automatically</button>
+        <p class="mu sym-help">
+          Automatic detects boundary pins. Manual lets you add and map pins. Connected clocks show their active edge.
+        </p>
         <div id="symmap"></div>
         <label class="sym-favorite"><input id="symfav" type="checkbox" checked /> Save this symbol in Favorites</label>
         <div class="ex-actions">
@@ -807,11 +818,11 @@
       ><button data-n="ai" class="fab" aria-label="LogicLab AI">✦</button><button data-n="wave"><span>∿</span>Waveform</button
       ><button data-n="side"><span>⋯</span>More</button>
     </nav>
-    <script defer src="js/config.js?v=50e3dd76d329"></script>
-    <script defer src="js/examples.js?v=50e3dd76d329"></script>
-    <script defer src="js/ads.js?v=50e3dd76d329"></script>
-    <script defer src="js/app.js?v=50e3dd76d329"></script>
-    <script defer src="js/merge.js?v=50e3dd76d329"></script>
-    <script defer src="js/collab.js?v=50e3dd76d329"></script>
+    <script defer src="js/config.js?v=76f2ad242f80"></script>
+    <script defer src="js/examples.js?v=76f2ad242f80"></script>
+    <script defer src="js/ads.js?v=76f2ad242f80"></script>
+    <script defer src="js/app.js?v=76f2ad242f80"></script>
+    <script defer src="js/merge.js?v=76f2ad242f80"></script>
+    <script defer src="js/collab.js?v=76f2ad242f80"></script>
   </body>
 </html>

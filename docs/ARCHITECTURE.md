@@ -29,10 +29,12 @@ note  { id, t, l, c, w, ... }       // a drawing or symbol; l = layer id
 are gates, D/T/JK are flip-flops, SIPO/PISO are registers. `o[]` holds the output pin values.
 An abstract circuit symbol is a `note` with `t: "symbol"`, a name, member node ids, a style, and input/output pin maps to
 internal node pins. Each mapped port stores its physical pin direction, label, active-low setting, and clock/enable kind.
-Simplify auto-detects external inputs and outputs, including clock sources and unconnected boundary pins; right-clicking a
-symbol opens its mapping and style editor. It visually covers the selected circuit while its ports continue to route wires
-to the original simulation nodes. Symbol favorites are stored per local LogicLab account in browser storage and reinsert
-their parts, internal wires, symbol overlay, and mappings with fresh ids.
+Simplify auto-detects external inputs and outputs, including clock sources and unconnected boundary pins; Manual mapping
+allows users to add, remove, and map interface pins. Right-clicking a symbol opens its mapping and style editor. MUX and
+DEMUX styles use trapezoid bodies with select/enable/clock pins along the lower edge; mapped clock inputs show the active
+edge, and mapped pins reflect their live signal state. The symbol visually covers the selected circuit while its ports
+continue to route wires to the original simulation nodes. Symbol favorites are stored per local LogicLab account in
+browser storage and reinsert their parts, internal wires, symbol overlay, and mappings with fresh ids.
 
 ## Simulation (`step`, `comb`, `settle`, `rc`, `tick`)
 

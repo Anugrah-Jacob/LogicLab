@@ -94,7 +94,16 @@
   /* ---------------------------------------------------------------- state */
   let S = null; // the live session, or null
   let share = null; // the owner's share record for the open project
-  let ui = { open: false, menu: false, more: false, download: false, chat: false, busy: '', note: '' };
+  let ui = {
+    open: false,
+    menu: false,
+    more: false,
+    download: false,
+    chat: false,
+    passwordEnabled: false,
+    busy: '',
+    note: ''
+  };
   const authName = () => {
     const u = host.user();
     return u ? u.name : localStorage.getItem('ll:guestname') || '';
@@ -109,6 +118,7 @@
       peer: info.peer,
       token: info.token,
       role: info.role,
+      authenticated: !!info.authenticated,
       slot: info.slot,
       name: info.name,
       ice: info.ice,
@@ -271,6 +281,7 @@
   /* ---- peer connections ---- */
   function connect(id, initiator) {
     const s = S,
+      remoteAuthenticated = !!(s.roster.get(id) || {}).authenticated,
       pc = new RTCPeerConnection({ iceServers: s.ice }),
       c = {
         id,
@@ -288,10 +299,14 @@
     s.pcs.set(id, c);
     // The offering side adds the audio line; the answering side adopts the one in the offer (see onSignal).
     if (initiator) {
-      c.sender = pc.addTransceiver('audio', { direction: 'sendrecv' }).sender;
-      if (s.mic) c.sender.replaceTrack(s.mic.track).catch(() => {});
+      if (s.authenticated && remoteAuthenticated)
+        c.sender = pc.addTransceiver('audio', { direction: 'sendrecv' }).sender;
+      if (s.mic && c.sender) c.sender.replaceTrack(s.mic.track).catch(() => {});
     }
-    pc.ontrack = (e) => playRemote(c, e.streams[0] || new MediaStream([e.track]));
+    pc.ontrack = (e) => {
+      if (S && S.authenticated && (S.roster.get(id) || {}).authenticated)
+        playRemote(c, e.streams[0] || new MediaStream([e.track]));
+    };
     pc.onicecandidate = (e) => {
       if (e.candidate) {
         c.ice.push(e.candidate.toJSON());
@@ -335,9 +350,12 @@
       await c.pc.setRemoteDescription(d);
       const t = c.pc.getTransceivers().find((x) => x.receiver.track && x.receiver.track.kind === 'audio');
       if (t) {
-        t.direction = 'sendrecv'; // answer with sending enabled so voice works in both directions
-        c.sender = t.sender;
-        if (s.mic) t.sender.replaceTrack(s.mic.track).catch(() => {});
+        const voiceAllowed = s.authenticated && !!(s.roster.get(from) || {}).authenticated;
+        t.direction = voiceAllowed ? 'sendrecv' : 'inactive';
+        if (voiceAllowed) {
+          c.sender = t.sender;
+          if (s.mic) t.sender.replaceTrack(s.mic.track).catch(() => {});
+        }
       }
       for (const x of c.early.splice(0)) await c.pc.addIceCandidate(x).catch(() => {});
       const a = await c.pc.createAnswer();
@@ -395,6 +413,10 @@
   function broadcast(obj) {
     if (S) S.pcs.forEach((c) => sendTo(c, obj));
   }
+  function broadcastAuthenticated(obj) {
+    if (!S || !S.authenticated) return;
+    for (const [id, c] of S.pcs) if ((S.roster.get(id) || {}).authenticated) sendTo(c, obj);
+  }
   function onData(c, text) {
     let m;
     try {
@@ -438,9 +460,15 @@
     } else if (m.t === 'sw') {
       if (canEdit(role) && Number.isFinite(+m.id)) host.setSwitch(+m.id, m.v);
     } else if (m.t === 'cur') {
-      if (Number.isFinite(m.x) && Number.isFinite(m.y))
+      if (
+        S.authenticated &&
+        (S.roster.get(c.id) || {}).authenticated &&
+        Number.isFinite(m.x) &&
+        Number.isFinite(m.y)
+      )
         S.cursors.set(c.id, { x: m.x, y: m.y, at: Date.now() });
     } else if (m.t === 'chat') {
+      if (!S.authenticated || !(S.roster.get(c.id) || {}).authenticated) return;
       const text = String(m.text || '')
         .slice(0, 600)
         .trim();
@@ -504,9 +532,9 @@
   let curT = 0;
   function sendCursor(x, y) {
     const now = Date.now();
-    if (!S || now - curT < 60 || !S.pcs.size) return;
+    if (!S || !S.authenticated || now - curT < 60 || !S.pcs.size) return;
     curT = now;
-    broadcast({ t: 'cur', x: Math.round(x), y: Math.round(y) });
+    broadcastAuthenticated({ t: 'cur', x: Math.round(x), y: Math.round(y) });
   }
   function cursorLoop() {
     const s = S;
@@ -598,7 +626,7 @@
     setTimeout(() => S === s && levelLoop(), 200);
   }
   async function toggleMic() {
-    if (!S) return;
+    if (!S || !S.authenticated) return;
     if (S.mic) {
       S.mic.track.stop();
       S.mic = null;
@@ -633,11 +661,12 @@
     renderBar();
   }
   function sendChat(text) {
+    if (!S || !S.authenticated) return;
     text = String(text || '')
       .trim()
       .slice(0, 600);
     if (!text || !S) return;
-    broadcast({ t: 'chat', text });
+    broadcastAuthenticated({ t: 'chat', text });
     addChat({ from: S.peer, name: S.name, text, ts: Date.now(), me: true });
   }
 
@@ -681,7 +710,8 @@
             action: 'toggle',
             pid,
             viewOn: level === 'view',
-            editOn: level === 'edit'
+            editOn: level === 'edit',
+            loginRequired: !!share.loginRequired
           })
         ).share;
       ui.note = '';
@@ -748,8 +778,33 @@
     try {
       share = (await api('/collab/share', { action: 'password', pid: host.pid(), password })).share;
       ui.note = password
-        ? 'Password protection is on. Invitees must sign in and enter this password.'
+        ? 'Password protection is on. Anyone opening the link must sign in and enter this password.'
         : 'Password protection removed.';
+      ui.passwordEnabled = false;
+    } catch (e) {
+      ui.note = e.message;
+    }
+    ui.busy = '';
+    renderPopover();
+  }
+  async function setLoginRequired(enabled) {
+    if (!share) return;
+    ui.busy = 'login';
+    ui.note = '';
+    renderPopover();
+    try {
+      share = (
+        await api('/collab/share', {
+          action: 'toggle',
+          pid: host.pid(),
+          viewOn: !!share.viewOn,
+          editOn: !!share.editOn,
+          loginRequired: !!enabled
+        })
+      ).share;
+      ui.note = enabled
+        ? 'People opening this link must sign in.'
+        : 'Sign-in is optional for opening this link.';
     } catch (e) {
       ui.note = e.message;
     }
@@ -1050,6 +1105,22 @@
       (people.length > 4 ? '<span class="cb-av cb-more">+' + (people.length - 4) + '</span>' : '') +
       '</span>' +
       (S.role === 'view' ? '<span class="cb-pill">View only</span>' : '') +
+      (S.authenticated
+        ? '<button class="cb-ic' +
+          (ui.chat ? ' cb-on' : '') +
+          '" id="cb-cht" title="Chat" aria-label="Chat">' +
+          ICON.chat +
+          (S.unread ? '<i class="cb-unread">' + S.unread + '</i>' : '') +
+          '</button><button class="cb-ic' +
+          (S.mic ? ' cb-on' : '') +
+          '" id="cb-mic" title="' +
+          (S.mic ? 'Turn microphone off' : 'Turn microphone on') +
+          '" aria-label="' +
+          (S.mic ? 'Turn microphone off' : 'Turn microphone on') +
+          '">' +
+          ICON.mic +
+          '</button>'
+        : '') +
       '<button class="cb-ic cb-leave" id="cb-leave" title="' +
       (S.owner ? 'End live session' : 'Leave session') +
       '" aria-label="' +
@@ -1057,6 +1128,8 @@
       '">' +
       ICON.leave +
       '</button>';
+    if ($('#cb-cht', bar)) $('#cb-cht', bar).onclick = () => toggleChat();
+    if ($('#cb-mic', bar)) $('#cb-mic', bar).onclick = () => toggleMic();
     $('#cb-leave', bar).onclick = () => leave();
   }
   function placePop() {
@@ -1113,12 +1186,12 @@
     view: {
       icon: ICON.globe,
       title: 'Anyone with the link can view',
-      text: 'They can look around, run the circuit and press switches. They cannot change it. <b>Sign-in is optional unless you add a password.</b>'
+      text: 'They can look around, run the circuit and press switches. They cannot change it.'
     },
     edit: {
       icon: ICON.globe,
       title: 'Anyone with the link can edit',
-      text: 'They can change the circuit together with you, live. <b>Sign-in is optional unless you add a password.</b>'
+      text: 'They can change the circuit together with you, live.'
     }
   };
   function renderPopover() {
@@ -1202,6 +1275,27 @@
       if (share) {
         h +=
           '<div class="cb-share-actions"><button class="cb-btn cb-pri cb-full" id="cb-copy">Copy invitation</button><button class="cb-btn cb-full" id="cb-whatsapp">WhatsApp</button></div>';
+        if (acc !== 'none') {
+          h +=
+            '<p class="cb-mu cb-sm">Chat, voice, and cursor sharing are available only to signed-in participants. Password protection also requires sign-in.</p>';
+          h +=
+            '<div class="cb-access-settings"><label><input id="cb-login-required" type="checkbox" ' +
+            (share.loginRequired ? 'checked' : '') +
+            '> Require people with this link to sign in</label>' +
+            '<label><input id="cb-password-toggle" type="checkbox" ' +
+            (share.hasPassword || ui.passwordEnabled ? 'checked' : '') +
+            '> Password protect this link</label>';
+          if (share.hasPassword || ui.passwordEnabled)
+            h +=
+              '<div class="cb-password-controls"><input id="cb-link-pw" type="password" maxlength="128" placeholder="' +
+              (share.hasPassword
+                ? 'New password (8 characters minimum)'
+                : 'Password (8 characters minimum)') +
+              '" autocomplete="new-password" /><button class="cb-btn cb-pri" id="cb-save-pw">Save password</button>' +
+              (share.hasPassword ? '<button class="cb-btn" id="cb-clear-pw">Remove</button>' : '') +
+              '</div>';
+          h += '</div>';
+        }
       } else h += '<p class="cb-mu cb-sm">Add an email invitation to share this project.</p>';
     }
     if (ui.note) h += '<div class="cb-note">' + esc(ui.note) + '</div>';
@@ -1254,6 +1348,18 @@
   function wirePopover() {
     const g = (id) => $('#' + id, pop);
     if (g('cb-si')) g('cb-si').onclick = () => (togglePopover(false), $('#av').click());
+    if (g('cb-login-required')) g('cb-login-required').onchange = (e) => setLoginRequired(e.target.checked);
+    if (g('cb-password-toggle'))
+      g('cb-password-toggle').onchange = (e) => {
+        if (e.target.checked) {
+          ui.passwordEnabled = true;
+          renderPopover();
+        } else if (share && share.hasPassword) protectLink('');
+        else {
+          ui.passwordEnabled = false;
+          renderPopover();
+        }
+      };
     if (g('cb-acc')) g('cb-acc').onclick = () => ((ui.menu = !ui.menu), renderPopover());
     pop.querySelectorAll('#cb-mn [data-a]').forEach((b) => (b.onclick = () => setAccess(b.dataset.a)));
     if (g('cb-copy'))

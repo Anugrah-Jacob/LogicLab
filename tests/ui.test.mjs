@@ -564,6 +564,24 @@ await test('Simplify creates a mapped symbol and Favorites insert independent co
     1,
     'the overlaid symbol keeps the original circuit simulation'
   );
+  const activePort = await pg.evaluate(() => {
+    const note = LogicLab.exportProject().notes.find((item) => item.t === 'symbol'),
+      view = LogicLabHost.view().v,
+      canvas = document.querySelector('#cv'),
+      rect = canvas.getBoundingClientRect(),
+      scale = canvas.width / rect.width,
+      port = note.outputMap[0],
+      x = (view.x + note.x1 * view.s) * scale,
+      y = (view.y + (note.y0 + (note.y1 - note.y0) * (1 / (note.outputMap.length + 1))) * view.s) * scale,
+      pixel = canvas.getContext('2d').getImageData(Math.round(x), Math.round(y), 1, 1).data,
+      color = getComputedStyle(document.documentElement).getPropertyValue('--hi').trim(),
+      expected = color
+        .match(/\w\w/g)
+        .slice(-3)
+        .map((part) => parseInt(part, 16));
+    return { actual: [...pixel].slice(0, 3), expected };
+  });
+  eq(activePort.actual, activePort.expected, 'a high mapped output pin is filled with the active color');
   eq(await pg.locator('#pal .fav-insert').count(), 1, 'the symbol is saved in Favorites');
   const symbolCenter = await pg.evaluate(() => {
     const note = LogicLab.exportProject().notes.find((n) => n.t === 'symbol'),
@@ -579,10 +597,25 @@ await test('Simplify creates a mapped symbol and Favorites insert independent co
   await pg.selectOption('#symtype', 'mux');
   await pg.fill('#symmap .sym-map-row input[type=text]', 'A');
   await pg.check('#symmap .sym-map-row input[type=checkbox]');
+  await pg.check('input[name=symmode][value=manual]');
+  ok(await pg.locator('#symaddinput').isVisible(), 'Manual mode provides controls to add pins');
+  await pg.click('#symaddinput');
+  eq(await pg.inputValue('#symin'), '2');
+  const addedInput = pg.locator('#symmap .sym-map-row[data-kind=inputMap]').last();
+  await addedInput.locator('select').selectOption({ label: 'A · output · Output 1' });
+  await addedInput.locator('input[type=text]').fill('S0');
+  eq(await pg.locator('#symmap .sym-map-row[data-kind=inputMap]').count(), 2);
+  await addedInput.getByRole('button', { name: 'Remove input 2' }).click();
+  eq(await pg.inputValue('#symin'), '1', 'manual pins can be removed');
+  await pg.click('#symaddinput');
+  const selectInput = pg.locator('#symmap .sym-map-row[data-kind=inputMap]').last();
+  await selectInput.locator('select').selectOption({ label: 'A · output · Output 1' });
+  await selectInput.locator('input[type=text]').fill('S0');
   await pg.click('#symcreate');
   const edited = await pg.evaluate(() => LogicLab.exportProject().notes.find((n) => n.t === 'symbol'));
   eq(edited.symbolType, 'mux', 'symbol style is saved');
   eq(edited.inputMap[0].label, 'A', 'pin labels can be remapped');
+  eq(edited.inputMap[1].label, 'S0', 'manual select pins can be mapped to the lower MUX edge');
   eq(edited.inputMap[0].activeLow, true, 'active-low pin configuration is saved');
   await pg.mouse.click(box.x + symbolCenter.x, box.y + symbolCenter.y, { button: 'right' });
   await pg.locator('#cm button').filter({ hasText: 'Save symbol to Favorites' }).click();
@@ -644,6 +677,35 @@ await test('Simplify auto-maps clock inputs with an edge marker', async () => {
     'clock',
     'clock pin is stored with its edge type'
   );
+  eq(symbol.inputMap.find((port) => port.kind === 'clock').edge, 'rising');
+});
+await test('Simplify preserves the falling edge of a connected clock input', async () => {
+  await pg.evaluate(() =>
+    LogicLab.build({
+      parts: [
+        { id: 'CLK1', type: 'CLK' },
+        { id: 'U1', type: 'D', trigger: 'F' }
+      ],
+      wires: [{ from: 'CLK1.0', to: 'U1.1' }]
+    })
+  );
+  await pg.keyboard.press('Control+a');
+  const box = await pg.locator('#cv').boundingBox();
+  const point = await pg.evaluate(() => {
+    const node = LogicLab.exportProject().nodes.find((item) => item.name === 'CLK1'),
+      view = LogicLabHost.view().v;
+    return { x: view.x + (node.x + 20) * view.s, y: view.y + (node.y + 22) * view.s };
+  });
+  await pg.mouse.click(box.x + point.x, box.y + point.y, { button: 'right' });
+  await pg.locator('#cm > .cm-item > button').filter({ hasText: 'Organize' }).hover();
+  await pg.locator('#cm button').filter({ hasText: 'Simplify selected circuit' }).click();
+  await pg.fill('#symname', 'Falling edge block');
+  await pg.click('#symcreate');
+  const clock = await pg.evaluate(() => {
+    const symbol = LogicLab.exportProject().notes.find((note) => note.t === 'symbol');
+    return symbol.inputMap.find((port) => port.kind === 'clock');
+  });
+  eq(clock.edge, 'falling', 'the external clock marker reflects the connected flip-flop edge');
 });
 await test('gate context menu replaces a gate with mapped connections', async () => {
   await pg.evaluate(() =>
@@ -1833,6 +1895,7 @@ await test('phone layout has no sideways scrolling and a working bottom navigati
           document.querySelector('header').scrollWidth <= document.querySelector('header').clientWidth + 1,
         actionsFit: actions.every((a) => a.left >= 0 && a.right <= innerWidth + 1),
         actionsOverlap: overlaps,
+        projectNameWidth: rect('#pn').width,
         zoomStepOverlap: (() => {
           const zoom = rect('#zm'),
             step = rect('#rn');
@@ -1850,6 +1913,7 @@ await test('phone layout has no sideways scrolling and a working bottom navigati
     eq(layout.headerFits, true, `header overflows at ${width}px`);
     eq(layout.actionsFit, true, `header controls are clipped at ${width}px`);
     eq(layout.actionsOverlap, false, `header controls overlap at ${width}px`);
+    ok(layout.projectNameWidth >= 48, `project name is too narrow at ${width}px`);
     eq(layout.zoomStepOverlap, false, `zoom and step controls overlap at ${width}px`);
     eq(layout.drawingClear, true, `drawing toolbar is covered by bottom nav at ${width}px`);
   }
@@ -1865,9 +1929,65 @@ await test('phone layout has no sideways scrolling and a working bottom navigati
   await p.click('#bn [data-n=workspace]');
   ok(await p.isVisible('#wl'), 'Workspace navigation opens the workspace tab');
   ok(await p.locator('#bn [data-n=workspace]').evaluate((button) => button.classList.contains('on')));
+  await p.evaluate(() => {
+    const main = document.querySelector('#wmain');
+    main.scrollTop = main.scrollHeight;
+  });
+  const welcomeClear = await p.evaluate(() => {
+    const faq = document.querySelector('#faq').getBoundingClientRect(),
+      nav = document.querySelector('#bn').getBoundingClientRect();
+    return faq.bottom <= nav.top + 1;
+  });
+  eq(welcomeClear, true, 'welcome content can scroll clear of the bottom navigation');
+  await p.evaluate(() => {
+    document.querySelector('#rl').innerHTML =
+      '<div class="rr"><img src="" alt=""><b>DCF_CPU_A2_latch_DFF_subgroups<small>Logic circuit</small></b><span></span><span></span><span></span><button>×</button></div>';
+  });
+  const recentRowClear = await p.evaluate(() => {
+    const image = document.querySelector('#rl .rr img').getBoundingClientRect(),
+      title = document.querySelector('#rl .rr b').getBoundingClientRect(),
+      remove = document.querySelector('#rl .rr button').getBoundingClientRect();
+    return image.right <= title.left + 1 && title.right <= remove.left + 1;
+  });
+  eq(recentRowClear, true, 'recent project thumbnails and names do not overlap');
   await p.click('#wn');
   await p.click('#bn [data-n=pal]');
   ok(await p.evaluate(() => document.body.classList.contains('sh-pal')), 'components sheet opens');
+  await p.waitForFunction(
+    () =>
+      document.querySelector('#pal').getBoundingClientRect().bottom <=
+      document.querySelector('#dt').getBoundingClientRect().top + 1
+  );
+  const componentBounds = await p.evaluate(() => ({
+    panel: document.querySelector('#pal').getBoundingClientRect().bottom,
+    toolbar: document.querySelector('#dt').getBoundingClientRect().top
+  }));
+  eq(
+    componentBounds.panel <= componentBounds.toolbar + 1,
+    true,
+    `components sheet leaves the drawing toolbar uncovered (${JSON.stringify(componentBounds)})`
+  );
+  await p.click('#bn [data-n=side]');
+  await p.waitForFunction(
+    () =>
+      document.querySelector('#side').getBoundingClientRect().bottom <=
+      document.querySelector('#dt').getBoundingClientRect().top + 1
+  );
+  eq(
+    await p.evaluate(
+      () =>
+        document.querySelector('#side').getBoundingClientRect().bottom <=
+        document.querySelector('#dt').getBoundingClientRect().top + 1
+    ),
+    true,
+    'More sheet leaves the drawing toolbar uncovered'
+  );
+  await p.click('#bn [data-n=pal]');
+  await p.waitForFunction(
+    () =>
+      document.querySelector('#pal').getBoundingClientRect().bottom <=
+      document.querySelector('#dt').getBoundingClientRect().top + 1
+  );
   await p.click('#pal button[data-k="AND"]');
   eq(await p.evaluate(() => LogicLab.parts().length), 1);
   eq(errs, []);
