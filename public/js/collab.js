@@ -1274,7 +1274,7 @@
       }
       if (share) {
         h +=
-          '<div class="cb-share-actions"><button class="cb-btn cb-pri cb-full" id="cb-copy">Copy invitation</button><button class="cb-btn cb-full" id="cb-whatsapp">WhatsApp</button></div>';
+          '<div class="cb-share-actions"><button class="cb-btn cb-pri cb-full" id="cb-copy">Copy link</button><button class="cb-btn cb-full" id="cb-whatsapp">WhatsApp</button></div>';
         if (acc !== 'none') {
           h +=
             '<p class="cb-mu cb-sm">Chat, voice, and cursor sharing are available only to signed-in participants. Password protection also requires sign-in.</p>';
@@ -1364,7 +1364,7 @@
     pop.querySelectorAll('#cb-mn [data-a]').forEach((b) => (b.onclick = () => setAccess(b.dataset.a)));
     if (g('cb-copy'))
       g('cb-copy').onclick = async () => {
-        const link = inviteLinkOf(share);
+        const link = linkOf(share);
         try {
           await navigator.clipboard.writeText(link);
         } catch (e) {
@@ -1375,13 +1375,13 @@
           document.execCommand('copy');
           t.remove();
         }
-        g('cb-copy').textContent = 'Invitation copied ✓';
-        setTimeout(() => g('cb-copy') && (g('cb-copy').textContent = 'Copy invitation'), 1800);
+        g('cb-copy').textContent = 'Link copied ✓';
+        setTimeout(() => g('cb-copy') && (g('cb-copy').textContent = 'Copy link'), 1800);
       };
     if (g('cb-whatsapp'))
       g('cb-whatsapp').onclick = () => {
         if (!share) return;
-        const text = 'Join my LogicLab project: ' + inviteLinkOf(share);
+        const text = 'Join my LogicLab project: ' + linkOf(share);
         window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank', 'noopener,noreferrer');
       };
     if (g('cb-add-invite')) g('cb-add-invite').onclick = addInvite;

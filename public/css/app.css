@@ -932,6 +932,52 @@ button.pr:hover {
   border: 0;
   background: none;
 }
+.trash-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 8px;
+  border-bottom: 1px solid var(--bd);
+}
+.trash-info {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.trash-info b {
+  overflow-wrap: anywhere;
+}
+.trash-info small {
+  color: var(--mu);
+}
+.trash-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.trash-actions button {
+  min-height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--bd);
+  border-radius: 8px;
+  background: var(--pn);
+  color: var(--tx);
+  cursor: pointer;
+}
+.trash-actions .trash-restore {
+  border-color: var(--ac);
+  background: var(--ac);
+  color: #fff;
+}
+.trash-actions .trash-delete {
+  color: #dc2626;
+}
+.trash-actions button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
 @media (max-width: 800px) {
   #wl {
     flex-direction: column;
@@ -957,6 +1003,14 @@ button.pr:hover {
   }
   .rr span {
     display: none;
+  }
+  .trash-row {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .trash-actions {
+    justify-content: flex-start;
   }
 }
 
@@ -3007,7 +3061,11 @@ body:has(.rzh.drag) {
   cursor: pointer;
 }
 .cb-access-settings input[type='checkbox'] {
+  flex: 0 0 18px;
   margin: 2px 0 0;
+  width: 18px;
+  height: 18px;
+  padding: 0;
   accent-color: var(--ac);
 }
 .cb-password-controls {
@@ -3147,6 +3205,7 @@ body:has(.rzh.drag) {
     sans-serif;
 }
 .cb-inv .cb-btn {
+  height: 36px;
   padding: 0 11px;
 }
 .cb-share-actions {
@@ -3156,6 +3215,7 @@ body:has(.rzh.drag) {
 }
 .cb-share-actions .cb-btn {
   width: 100%;
+  height: 36px;
 }
 .cb-password {
   display: grid;
@@ -3171,7 +3231,7 @@ body:has(.rzh.drag) {
   color: #dc2626;
 }
 .cb-inv input,
-#cb-pop input,
+#cb-pop input:not([type='checkbox']),
 .cb-card input {
   width: 100%;
   box-sizing: border-box;
@@ -4052,8 +4112,8 @@ body.wl-open footer {
   }
   #wl aside .nv {
     display: flex;
-    width: calc(33.333% - 3.333px);
-    flex: 0 0 calc(33.333% - 3.333px);
+    width: calc(25% - 3px);
+    flex: 0 0 calc(25% - 3px);
     min-width: 0;
     align-items: center;
     justify-content: center;

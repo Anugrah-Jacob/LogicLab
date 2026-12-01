@@ -13,6 +13,7 @@
     "check": "prettier --check . && node scripts/check-syntax.mjs",
     "test": "node tests/engine.test.mjs && node tests/ui.test.mjs && node tests/pushbutton.test.mjs",
     "test:collab": "node --no-warnings tests/collab.test.mjs",
+    "test:trash": "node --no-warnings tests/trash.test.mjs",
     "test:cloud": "node tests/cloud.test.mjs",
     "test:admin": "node tests/admin.test.mjs"
   },

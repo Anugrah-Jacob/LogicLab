@@ -537,10 +537,20 @@ await test('deleting a project removes its history, shares and Mongo bodies', as
   eq((await call('DELETE', '/projects/pshare1', null, cookie)).status, 200);
   eq(
     (await app.env.DB.prepare('SELECT COUNT(*) AS n FROM history WHERE pid=?').bind('pshare1').first()).n,
-    0
+    1,
+    'history is retained while the project is in Trash'
   );
   eq((await app.env.DB.prepare('SELECT COUNT(*) AS n FROM shares WHERE pid=?').bind('pshare1').first()).n, 0);
-  ok(![...mongoData.keys()].some((k) => k.includes('pshare1')), 'no Mongo leftovers');
+  ok(
+    [...mongoData.keys()].some((k) => k.includes('pshare1')),
+    'project data is retained for restore'
+  );
+  eq((await call('DELETE', '/projects/pshare1/permanent', null, cookie)).status, 200);
+  eq(
+    (await app.env.DB.prepare('SELECT COUNT(*) AS n FROM history WHERE pid=?').bind('pshare1').first()).n,
+    0
+  );
+  ok(![...mongoData.keys()].some((k) => k.includes('pshare1')), 'permanent deletion removes Mongo data');
 });
 await test('the room holds at most 12 people', async () => {
   await put('pfull1', 1);
@@ -675,6 +685,26 @@ await test('the share panel toggles login and password protection', async () => 
     const pid = LogicLabHost.pid();
     return !(await (await fetch('/api/collab/share?pid=' + pid)).json()).share.loginRequired;
   });
+  const copiedLink = await O.page.evaluate(async () => {
+    let value = '';
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: async (text) => (value = text) }
+    });
+    document.querySelector('#cb-copy').click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return value;
+  });
+  ok(
+    copiedLink.includes('/#join=' + links.id + '.'),
+    'Copy link uses the collaboration URL so optional sign-in is respected'
+  );
+  ok(!copiedLink.includes('#invite='), 'public sharing does not use account-only email invitations');
+  const checkboxSize = await O.page.locator('#cb-login-required').evaluate((el) => {
+    const style = getComputedStyle(el);
+    return [style.width, style.height];
+  });
+  eq(checkboxSize, ['18px', '18px'], 'share settings checkboxes stay compact');
   await O.page.check('#cb-password-toggle');
   await O.page.waitForSelector('#cb-link-pw');
   await O.page.fill('#cb-link-pw', 'browser password 42');

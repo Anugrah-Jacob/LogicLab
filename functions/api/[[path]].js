@@ -16,7 +16,16 @@ import {
   forgotPassword,
   resetPassword
 } from '../../server/auth.js';
-import { listProjects, getProject, putProject, deleteProject, PROJECT_ID } from '../../server/projects.js';
+import {
+  listProjects,
+  listTrash,
+  getProject,
+  putProject,
+  deleteProject,
+  restoreProject,
+  permanentlyDeleteTrashedProject,
+  PROJECT_ID
+} from '../../server/projects.js';
 import { aiHandler } from '../../server/ai.js';
 import { handleAdmin, claimStatus, claimAdmin } from '../../server/admin.js';
 import { handleCollab, ownHistory } from '../../server/collab.js';
@@ -59,6 +68,19 @@ export async function onRequest({ request, env, params }) {
     if (!me) return fail(401, 'Not signed in.');
 
     if (path === '/projects' && method === 'GET') return await listProjects(env, me.id);
+    if (path === '/projects/trash' && method === 'GET') return await listTrash(env, me.id);
+    const permanent = /^\/projects\/([^/]+)\/permanent$/.exec(path);
+    if (permanent && method === 'DELETE') {
+      const id = decodeURIComponent(permanent[1]);
+      if (!PROJECT_ID.test(id)) return fail(400, 'Bad project id.');
+      return await permanentlyDeleteTrashedProject(env, me.id, id);
+    }
+    const restore = /^\/projects\/([^/]+)\/restore$/.exec(path);
+    if (restore && method === 'POST') {
+      const id = decodeURIComponent(restore[1]);
+      if (!PROJECT_ID.test(id)) return fail(400, 'Bad project id.');
+      return await restoreProject(env, me.id, id);
+    }
     const pm = /^\/projects\/([^/]+)$/.exec(path);
     if (pm) {
       const id = decodeURIComponent(pm[1]);

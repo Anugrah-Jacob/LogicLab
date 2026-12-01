@@ -7201,6 +7201,7 @@
     AMODE = 'login',
     AUTH_TOKEN = '',
     syncing = 0,
+    syncPending = 0,
     syncT = 0;
   const kk = (s) => NSP + s;
   (() => {
@@ -7803,12 +7804,17 @@
    * Conflict rule: the most recent edit wins.
    */
   async function syncAll(force) {
-    if (!isOn() || syncing) return;
+    if (!isOn()) return;
+    if (syncing) {
+      syncPending = 1;
+      return;
+    }
     syncing = 1;
     stat('☁ Syncing…');
     try {
       const srv = (await api('/projects')).projects,
-        sm = new Map(srv.map((p) => [p.id, p]));
+        sm = new Map(srv.map((p) => [p.id, p])),
+        trashed = new Set((await api('/projects/trash')).projects.map((p) => p.id));
       let del = [];
       try {
         del = JSON.parse(lsG(kk('del')) || '[]');
@@ -7846,7 +7852,7 @@
         }
       }
       for (const e of idxGet()) {
-        if (e.sharedRoom) continue;
+        if (e.sharedRoom || trashed.has(e.id)) continue;
         const sv = sm.get(e.id);
         if (!sv || e.dirty || e.updated > sv.updated) {
           const doc = lsG(kk('p:') + e.id);
@@ -7882,6 +7888,10 @@
       } else stat('⚠ Sync paused: ' + (navigator.onLine ? e.message : 'offline'), 'warn');
     }
     syncing = 0;
+    if (syncPending && isOn()) {
+      syncPending = 0;
+      syncAll();
+    }
   }
   addEventListener('online', () => {
     toast('Back online.', 'success', 2000);
@@ -7941,6 +7951,161 @@
           : 'No projects yet. Start a new one or pick a template above. Projects are saved automatically.') +
         '</p>';
   }
+
+  function localTrashLoad() {
+    let projects = [];
+    try {
+      projects = JSON.parse(lsG(kk('trash')) || '[]');
+    } catch (e) {
+      console.error('Could not read local Trash.', e);
+    }
+    if (!Array.isArray(projects)) projects = [];
+    const expiresBefore = Date.now() - 30 * 86400000,
+      valid = projects.filter(
+        (project) => project && /^[A-Za-z0-9_-]{3,48}$/.test(project.id) && Number.isFinite(project.deletedAt)
+      ),
+      kept = valid.filter((project) => project.deletedAt > expiresBefore);
+    for (const project of valid) {
+      if (project.deletedAt <= expiresBefore) {
+        lsD(kk('p:') + project.id);
+        lsD(kk('t:') + project.id);
+      }
+    }
+    if (kept.length !== projects.length && !lsS(kk('trash'), JSON.stringify(kept)))
+      console.error('Could not update local Trash after removing expired projects.');
+    return kept;
+  }
+
+  function trashRender(projects, localProjects, loadError = '') {
+    const list = $('#trash-list');
+    const allProjects = [
+      ...projects.map((project) => ({ ...project, source: 'cloud', deletedAt: project.deleted_at })),
+      ...localProjects.map((project) => ({ ...project, source: 'device' }))
+    ];
+    if (!allProjects.length) {
+      list.innerHTML = loadError
+        ? '<p class="mu">Could not load account Trash: ' + esc(loadError) + '</p>'
+        : '<p class="mu">Trash is empty.</p>';
+      return;
+    }
+    list.innerHTML =
+      (loadError ? '<p class="mu">Could not load account Trash: ' + esc(loadError) + '</p>' : '') +
+      allProjects
+        .map((project) => {
+          const days = Math.max(0, Math.ceil((project.deletedAt + 30 * 86400000 - Date.now()) / 86400000));
+          return (
+            '<div class="trash-row"><div class="trash-info"><b>' +
+            esc(project.name) +
+            '</b><small>' +
+            (project.source === 'device' ? 'On this device · ' : '') +
+            esc(project.type || 'Circuit') +
+            ' · ' +
+            (days ? 'permanently deleted in ' + days + ' days' : 'permanent deletion due') +
+            '</small></div><div class="trash-actions"><button class="trash-restore" data-trash-source="' +
+            project.source +
+            '" data-trash-restore="' +
+            esc(project.id) +
+            '">Restore</button><button class="trash-delete" data-trash-source="' +
+            project.source +
+            '" data-trash-delete="' +
+            esc(project.id) +
+            '">Delete permanently</button></div></div>'
+          );
+        })
+        .join('');
+  }
+
+  async function trashLoad() {
+    const list = $('#trash-list');
+    list.innerHTML = '<p class="mu">Loading Trash…</p>';
+    const localProjects = localTrashLoad();
+    if (!USER) {
+      trashRender([], localProjects);
+      return;
+    }
+    try {
+      const { projects } = await api('/projects/trash');
+      trashRender(projects, localProjects);
+    } catch (e) {
+      trashRender([], localProjects, e.message);
+    }
+  }
+
+  $('#trash-list').onclick = async (e) => {
+    const restore = e.target.closest('[data-trash-restore]');
+    const remove = e.target.closest('[data-trash-delete]');
+    if (!restore && !remove) return;
+    const id = (restore || remove).dataset[restore ? 'trashRestore' : 'trashDelete'];
+    const source = (restore || remove).dataset.trashSource;
+    if (remove && !confirm('Permanently delete this project? This cannot be undone.')) return;
+    const button = restore || remove;
+    button.disabled = true;
+    try {
+      if (restore) {
+        let project;
+        if (source === 'device') {
+          const entry = localTrashLoad().find((item) => item.id === id);
+          const doc = lsG(kk('p:') + id);
+          if (!entry || !doc) throw new Error('The saved project copy is no longer available.');
+          if (USER) {
+            try {
+              await api('/projects/' + encodeURIComponent(id) + '/restore', { method: 'POST' });
+            } catch (error) {
+              if (error.status !== 404) throw error;
+            }
+            await api('/projects/' + encodeURIComponent(id), {
+              method: 'PUT',
+              body: {
+                name: entry.name,
+                type: entry.type,
+                count: entry.count,
+                created: entry.created,
+                updated: Date.now(),
+                doc: JSON.parse(doc)
+              }
+            });
+          }
+          project = { ...entry, doc: JSON.parse(doc), updated: Date.now() };
+          if (!lsS(kk('trash'), JSON.stringify(localTrashLoad().filter((item) => item.id !== id))))
+            throw new Error('Could not remove the restored copy from local Trash.');
+        } else {
+          await api('/projects/' + encodeURIComponent(id) + '/restore', { method: 'POST' });
+          project = await api('/projects/' + encodeURIComponent(id));
+          const localCopies = localTrashLoad().filter((entry) => entry.id !== id);
+          if (!lsS(kk('trash'), JSON.stringify(localCopies)))
+            throw new Error('Could not remove the restored copy from local Trash.');
+        }
+        if (!lsS(kk('p:') + id, JSON.stringify(project.doc)))
+          throw new Error('Could not save the restored project on this device.');
+        if (project.thumbnail) lsS(kk('t:') + id, project.thumbnail);
+        idxUpd(id, (entry) => {
+          entry.name = project.name;
+          entry.updated = project.updated;
+          entry.dirty = 0;
+          entry.count = project.doc.nodes.length;
+          entry.type = project.type || 'Circuit';
+        });
+        toast('Project restored to Recent Projects.', 'success', 3000);
+      } else {
+        if (source === 'cloud') {
+          await api('/projects/' + encodeURIComponent(id) + '/permanent', { method: 'DELETE' });
+        }
+        const deviceProjects = localTrashLoad().filter((entry) => entry.id !== id);
+        if (!lsS(kk('trash'), JSON.stringify(deviceProjects)))
+          throw new Error('Could not remove this copy from local Trash.');
+        lsD(kk('p:') + id);
+        lsD(kk('t:') + id);
+        lsS(kk('idx'), JSON.stringify(idxGet().filter((entry) => entry.id !== id)));
+        toast('Project permanently deleted.', 'success', 3000);
+      }
+      rcRender();
+      await trashLoad();
+      if (restore) syncAll();
+    } catch (error) {
+      button.disabled = false;
+      toast('Could not update Trash: ' + error.message, 'error', 5000);
+    }
+  };
 
   function showWelcome(section, mobileTab = 'workspace') {
     if (HOOK.home) HOOK.home();
@@ -8003,9 +8168,18 @@
         }
         return;
       }
-      if (confirm('Delete this project from this device' + (USER ? ' and your account' : '') + '?')) {
-        lsD(kk('p:') + d);
-        lsD(kk('t:') + d);
+      if (confirm('Move this project to Trash? Synced projects can be restored for 30 days.')) {
+        if (!USER || recent.dirty || !navigator.onLine) {
+          const projects = localTrashLoad().filter((entry) => entry.id !== d);
+          projects.push({ ...recent, deletedAt: Date.now() });
+          if (!lsS(kk('trash'), JSON.stringify(projects))) {
+            toast('Could not save this project to Trash. It has not been deleted.', 'error', 5000);
+            return;
+          }
+        } else {
+          lsD(kk('p:') + d);
+          lsD(kk('t:') + d);
+        }
         lsS(kk('idx'), JSON.stringify(idxGet().filter((i) => i.id != d)));
         if (USER) {
           let x = [];
@@ -8014,7 +8188,7 @@
           } catch (e) {}
           x.push(d);
           lsS(kk('del'), JSON.stringify(x));
-          syncSoon();
+          syncAll();
         }
         rcRender();
       }
@@ -8035,6 +8209,7 @@
     b.addEventListener('click', () => {
       const section = b.id === 'wexamples' ? 'wc' : b.dataset.s;
       document.querySelectorAll('#wl .nv[data-s]').forEach((x) => x.classList.toggle('on', x == b));
+      if (section === 'wtrash') trashLoad();
       requestAnimationFrame(() => $('#' + section)?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
     })
   );

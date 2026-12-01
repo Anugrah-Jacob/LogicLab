@@ -76,7 +76,7 @@ under keys that start with `gf:` (the prefix is kept so existing data survives t
 ## Sync
 
 Signed-in users sync with `syncAll`: push projects marked `dirty` (or newer than the server copy), pull projects that
-are newer on the server, apply queued deletions. The most recent edit wins. Triggered two minutes after a changed local save, on reconnect and every two minutes. Unchanged projects are not uploaded.
+are newer on the server, apply queued deletions, and avoid re-uploading projects in Trash. The most recent edit wins. Triggered two minutes after a changed local save, on reconnect and every two minutes. Unchanged projects are not uploaded.
 
 ## API
 
@@ -86,12 +86,13 @@ are newer on the server, apply queued deletions. The most recent edit wins. Trig
 | --- | --- |
 | `util.js` | JSON helpers, password hashing, AES-GCM encryption of stored secrets |
 | `auth.js` | Sign-up, login, sessions (signed cookie), "who is calling" |
-| `projects.js` | Project sync (last write wins) |
+| `projects.js` | Project sync (last write wins), Trash, restore and 30-day purge |
 | `settings.js` | Platform settings in the `settings` table, provider presets, the encrypted AI key |
 | `ai.js` | System prompt, task modes, tools, and LangChain-backed provider calls |
 | `admin.js` | Everything under `/api/admin/*` |
 
-Routes: `POST /api/auth/signup | login | logout`, `GET /api/me`, `GET /api/projects`, `GET | PUT | DELETE /api/projects/:id`,
+Routes: `POST /api/auth/signup | login | logout`, `GET /api/me`, `GET /api/projects`, `GET /api/projects/trash`,
+`GET | PUT | DELETE /api/projects/:id`, `POST /api/projects/:id/restore`, `DELETE /api/projects/:id/permanent`,
 `POST /api/ai`, and `/api/admin/*` (stats, activity, health, users, projects, settings, claim).
 The database schema lives in `migrations/` (one numbered file per change; apply with `wrangler d1 migrations apply`).
 
