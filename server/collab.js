@@ -340,7 +340,6 @@ async function joinWithKey(request, env, getMe) {
   const me = await getMe();
   if (r.login_required && !me) return fail(401, 'Sign in to open this collaboration link.');
   if (r.password_hash) {
-    if (!me) return fail(401, 'Sign in to open a password-protected collaboration link.');
     if (typeof body.password !== 'string' || !body.password)
       return fail(401, 'Enter the password for this collaboration link.');
     if (!(await checkPassword(body.password, r.password_hash)))

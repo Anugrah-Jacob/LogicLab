@@ -1,6 +1,6 @@
 // LogicLab service worker: makes the app work offline. API calls are never cached.
 // The cache name is replaced with a content hash by scripts/build.mjs, so each deployment gets a fresh cache.
-const V = 'll-d6244e96ee0a';
+const V = 'll-39eaeaa2e2a1';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

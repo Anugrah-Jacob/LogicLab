@@ -1145,7 +1145,7 @@ await test('touch taps outside pin markers still connect without opening a conte
   const p = await m.newPage();
   await p.goto(url);
   await p.waitForFunction(() => window.LogicLab);
-  await p.click('#wn');
+  await p.click('#wn2');
   await p.evaluate(() =>
     LogicLab.build({
       parts: [
@@ -1838,28 +1838,49 @@ await test('phone layout has no sideways scrolling and a working bottom navigati
     'welcome fits the screen'
   );
   const welcome = await p.evaluate(() => {
-    const els = [
-      ...document.querySelectorAll(
-        '#wl aside .lgo, #wl aside .nv:not(#wexamples), #wl aside #wn, #wl aside #wo'
+    const top = document.querySelector('.wtop').getBoundingClientRect(),
+      nav = document.querySelector('#bn').getBoundingClientRect(),
+      buttonEls = [...document.querySelectorAll('#bn button')].filter(
+        (button) => getComputedStyle(button).display !== 'none'
+      ),
+      buttons = buttonEls.map((button) => {
+        const r = button.getBoundingClientRect();
+        return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width };
+      });
+    return {
+      sidebarHidden: getComputedStyle(document.querySelector('#wl aside')).display === 'none',
+      topBarStartsNearTop: top.top <= 20,
+      drawingToolbarHidden: getComputedStyle(document.querySelector('#dt')).display === 'none',
+      navFitsViewport: nav.left >= 0 && nav.right <= innerWidth + 1 && nav.bottom <= innerHeight + 1,
+      navItemsMatchScreenshot:
+        buttonEls.map((button) => button.dataset.n).join(',') === 'templates,pal,ai,wave,side',
+      aiIsCentered: buttonEls[2]?.dataset.n === 'ai',
+      navButtonWidthsMatch: buttons.every((button) => Math.abs(button.width - buttons[0].width) < 1),
+      navButtonsStayInBar: buttons.every(
+        (button, index) =>
+          button.left >= nav.left &&
+          button.right <= nav.right + 1 &&
+          (index === 2 || (button.top >= nav.top - 1 && button.bottom <= nav.bottom + 1))
       )
-    ];
-    const boxes = els.map((e) => {
-      const r = e.getBoundingClientRect();
-      return { x: r.x, y: r.y, right: r.right, bottom: r.bottom, width: r.width };
-    });
-    const overlaps = boxes.some((a, i) =>
-      boxes
-        .slice(i + 1)
-        .some((b) => a.x < b.right - 1 && a.right > b.x + 1 && a.y < b.bottom - 1 && a.bottom > b.y + 1)
-    );
-    return { overlaps, linksFit: boxes.slice(1, 4).every((b) => b.width > 70) };
+    };
   });
-  eq(welcome.overlaps, false, 'mobile welcome navigation controls do not overlap');
-  eq(welcome.linksFit, true, 'mobile welcome navigation links have usable widths');
+  eq(welcome.sidebarHidden, true, 'mobile welcome hides the duplicate workspace sidebar');
+  eq(welcome.topBarStartsNearTop, true, 'mobile search and account controls start at the top');
+  eq(welcome.drawingToolbarHidden, true, 'mobile welcome hides editor-only drawing controls');
+  eq(welcome.navFitsViewport, true, 'mobile bottom navigation stays inside the viewport');
+  eq(welcome.navItemsMatchScreenshot, true, 'mobile welcome navigation only shows screenshot items');
+  eq(welcome.aiIsCentered, true, 'mobile welcome AI action is centered');
+  eq(welcome.navButtonWidthsMatch, true, 'mobile bottom navigation items are evenly spaced');
+  eq(welcome.navButtonsStayInBar, true, 'mobile bottom navigation items align within the bar');
   ok(await p.isVisible('.github-link'), 'GitHub open-source link is visible on mobile');
-  await p.click('#wn');
+  await p.click('#wn2');
   await p.waitForTimeout(400);
   ok(await p.isVisible('#bn'), 'bottom nav visible');
+  eq(
+    await p.locator('#bn [data-n=workspace]').evaluate((button) => getComputedStyle(button).display),
+    'flex',
+    'Workspace navigation remains available in the editor'
+  );
   await p.click('#bn [data-n=wave]');
   await p.waitForFunction(() => document.body.classList.contains('sh-wave'));
   await p.waitForTimeout(300);
@@ -1957,6 +1978,12 @@ await test('phone layout has no sideways scrolling and a working bottom navigati
     }),
     'Templates navigation opens at the template gallery'
   );
+  eq(
+    await p.locator('#bn [data-n=workspace]').evaluate((button) => getComputedStyle(button).display),
+    'none',
+    'Workspace is omitted from the welcome-screen bottom navigation'
+  );
+  await p.click('#wn2');
   await p.click('#bn [data-n=workspace]');
   ok(await p.isVisible('#wl'), 'Workspace navigation opens the workspace tab');
   ok(await p.locator('#bn [data-n=workspace]').evaluate((button) => button.classList.contains('on')));
@@ -2001,7 +2028,7 @@ await test('phone layout has no sideways scrolling and a working bottom navigati
     return image.right <= title.left + 1 && title.right <= remove.left + 1;
   });
   eq(recentRowClear, true, 'recent project thumbnails and names do not overlap');
-  await p.click('#wn');
+  await p.click('#wn2');
   await p.click('#bn [data-n=pal]');
   ok(await p.evaluate(() => document.body.classList.contains('sh-pal')), 'components sheet opens');
   await p.waitForFunction(
@@ -2054,7 +2081,7 @@ await test('touch Select tool uses a drag marquee and mobile Undo restores delet
   const p = await m.newPage();
   await p.goto(url);
   await p.waitForFunction(() => window.LogicLab);
-  await p.click('#wn');
+  await p.click('#wn2');
   await p.evaluate(() => LogicLab.load('half-adder'));
   await p.click('#tsel');
   const selection = await p.evaluate(() => {
@@ -2111,7 +2138,7 @@ await test('touch long-press opens context menu only while holding the same canv
   const p = await m.newPage();
   await p.goto(url);
   await p.waitForFunction(() => window.LogicLab);
-  await p.click('#wn');
+  await p.click('#wn2');
   await p.evaluate(() => LogicLab.build({ parts: [{ id: 'A', type: 'IN' }] }));
   const point = await p.evaluate(() => {
     const n = LogicLab.exportProject().nodes[0],

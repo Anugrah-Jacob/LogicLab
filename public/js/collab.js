@@ -104,11 +104,6 @@
     busy: '',
     note: ''
   };
-  const authName = () => {
-    const u = host.user();
-    return u ? u.name : localStorage.getItem('ll:guestname') || '';
-  };
-
   /* ---------------------------------------------------------------- session */
   async function startSession(info, asOwner) {
     if (S) await leave(true);
@@ -836,10 +831,48 @@
     if (location.hash === '#invite=' + invite.room)
       history.replaceState(history.state, '', location.pathname + location.search);
   }
+  function clearJoinHash(join) {
+    if (location.hash === '#join=' + join.room + '.' + join.key)
+      history.replaceState(history.state, '', location.pathname + location.search);
+  }
+  async function completeLinkJoin(join, password) {
+    const user = host.user();
+    const info = await api('/collab/join', {
+      share: join.room,
+      key: join.key,
+      name: user && user.name ? user.name : 'Guest',
+      password
+    });
+    await startSession(info, false);
+    clearJoinHash(join);
+    toast(
+      info.role === 'view'
+        ? 'Joined as view only. You can run the circuit and press switches.'
+        : 'Joined. Your changes are shared live.',
+      'ok',
+      4500
+    );
+    if (actx && actx.state === 'suspended') actx.resume();
+  }
+  async function openJoinLink(join, password = '') {
+    try {
+      await completeLinkJoin(join, password);
+    } catch (e) {
+      if (e.status === 401 && /sign in/i.test(e.message)) {
+        host.auth('login', e.message, () => openJoinLink(join, password));
+      } else if (e.status === 401 && /enter the password/i.test(e.message)) {
+        joinDialog(join);
+      } else if (password && e.status === 403 && /password is incorrect/i.test(e.message)) {
+        joinDialog(join, e.message);
+      } else {
+        toast('Could not join this project: ' + e.message, 'error', 5000);
+      }
+    }
+  }
   async function joinInvitation(invite) {
     const info = await api('/collab/invite/join', {
       share: invite.room,
-      name: (host.user() || {}).name
+      name: (host.user() || {}).name || 'Guest'
     });
     await startSession(info, false);
     host.addSharedRecent(info.room, info.title, info.doc.nodes.length);
@@ -873,40 +906,14 @@
       );
       return;
     }
-    if (host.hasSharedRecent(invite.room)) {
-      try {
-        await joinInvitation(invite);
-      } catch (e) {
-        if (e.status === 401) host.auth('login', e.message, () => openInvitation(invite));
-        else toast(e.message, 'error', 5000);
-      }
-      return;
+    try {
+      await joinInvitation(invite);
+    } catch (e) {
+      if (e.status === 401) host.auth('login', e.message, () => openInvitation(invite));
+      else toast('Could not join this invitation: ' + e.message, 'error', 5000);
     }
-    const d = document.createElement('div');
-    d.className = 'cb-modal';
-    d.innerHTML =
-      '<div class="cb-card" role="dialog" aria-modal="true" aria-labelledby="cbi"><h2 id="cbi">You’ve been invited to a LogicLab project</h2><p class="cb-mu">You’re signed in as <b>' +
-      esc(host.user().email) +
-      '.</b></p><div class="cb-row"><button class="cb-btn" id="cb-no">Not now</button><button class="cb-btn cb-pri" id="cb-go">Join project</button></div></div>';
-    document.body.append(d);
-    $('#cb-no', d).onclick = () => {
-      d.remove();
-      clearInviteHash(invite);
-    };
-    $('#cb-go', d).onclick = async () => {
-      $('#cb-go', d).disabled = true;
-      $('#cb-go', d).textContent = 'Joining…';
-      try {
-        d.remove();
-        await joinInvitation(invite);
-      } catch (e) {
-        d.remove();
-        if (e.status === 401) host.auth('login', e.message, () => openInvitation(invite));
-        else toast(e.message, 'error', 5000);
-      }
-    };
   }
-  function joinDialog(j, err, savedPassword = '', savedName = '') {
+  function joinDialog(j, err, savedPassword = '') {
     closeDialog();
     const d = document.createElement('div');
     d.className = 'cb-modal';
@@ -914,59 +921,32 @@
     d.innerHTML =
       '<div class="cb-card" role="dialog" aria-modal="true" aria-labelledby="cbj">' +
       '<h2 id="cbj">You’ve been invited to a LogicLab project</h2>' +
-      '<p class="cb-mu">' +
-      (j.roomOnly
-        ? 'Sign in with the email address this project was shared with.'
-        : 'Pick a name so others can see who you are. If this link is password-protected, enter its password.') +
-      '</p>' +
+      '<p class="cb-mu">This project is password-protected. Enter its password to join.</p>' +
       (err ? '<div class="cb-err">' + esc(err) + '</div>' : '') +
-      (j.roomOnly ? '' : '<input id="cb-nm" maxlength="24" placeholder="Your name" autocomplete="name" />') +
-      (j.roomOnly
-        ? ''
-        : '<input id="cb-jpw" type="password" placeholder="Password (if required)" autocomplete="current-password" />') +
+      '<input id="cb-jpw" type="password" placeholder="Project password" autocomplete="current-password" />' +
       '<div class="cb-row"><button class="cb-btn" id="cb-no">Not now</button><button class="cb-btn cb-pri" id="cb-go">Join project</button></div></div>';
     document.body.append(d);
-    const nm = $('#cb-nm', d);
-    if (nm) {
-      nm.value = savedName || authName();
-      nm.focus();
-    } else $('#cb-go', d).focus();
+    $('#cb-jpw', d).focus();
     const go = async () => {
-      const name = (nm && nm.value.trim()) || (host.user() || {}).name || 'Guest';
       const password = ($('#cb-jpw', d) || {}).value || '';
-      if (nm) localStorage.setItem('ll:guestname', name);
       $('#cb-go', d).disabled = true;
       $('#cb-go', d).textContent = 'Joining…';
       try {
-        const info = j.invite
-          ? await api('/collab/invite/join', { share: j.room, name })
-          : await api('/collab/join', { share: j.room, key: j.key, name, password });
         d.remove();
-        await startSession(info, false);
-        toast(
-          info.role === 'view'
-            ? 'Joined as view only. You can run the circuit and press switches.'
-            : 'Joined. Your changes are shared live.',
-          'ok',
-          4500
-        );
-        if (actx && actx.state === 'suspended') actx.resume();
+        await completeLinkJoin(j, password);
       } catch (e) {
         if (e.status === 401 && /sign in/i.test(e.message)) {
           d.remove();
-          host.auth('login', e.message, () => joinDialog(j, null, password, name));
+          host.auth('login', e.message, () => joinDialog(j, null, password));
           return;
         }
-        joinDialog(j, e.message, password, name);
+        joinDialog(j, e.message, '');
       }
     };
     $('#cb-go', d).onclick = go;
-    if (nm) nm.onkeydown = (e) => e.key === 'Enter' && go();
     const pw = $('#cb-jpw', d);
-    if (pw) {
-      pw.value = savedPassword;
-      pw.onkeydown = (e) => e.key === 'Enter' && go();
-    }
+    pw.value = savedPassword;
+    pw.onkeydown = (e) => e.key === 'Enter' && go();
     $('#cb-no', d).onclick = () => {
       d.remove();
       history.replaceState(null, '', location.pathname + location.search);
@@ -1529,14 +1509,14 @@
   const invite = parseInvite();
   if (j) {
     if (!window.RTCPeerConnection) toast('This browser cannot join live sessions.', 'error');
-    else setTimeout(() => joinDialog(j), 250);
+    else setTimeout(() => openJoinLink(j), 250);
   } else if (invite) {
     setTimeout(() => openInvitation(invite), 250);
   }
   addEventListener('hashchange', () => {
     const x = parseJoin();
     const invitation = parseInvite();
-    if (x && !S) joinDialog(x);
+    if (x && !S) openJoinLink(x);
     else if (invitation && !S) openInvitation(invitation);
   });
 })();

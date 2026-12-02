@@ -325,23 +325,27 @@ await test('share: only the owner can create it, the project must exist, access 
   ).body.share;
   ok(protectedLink.hasPassword, 'password protection is shown without exposing the password');
   eq(
-    (await call('POST', '/collab/join', { share: sh.id, key: sh.viewKey, password: 'secure pass 42' }))
-      .status,
-    401,
-    'password-protected links require sign-in'
+    (await call('POST', '/collab/join', { share: sh.id, key: sh.viewKey })).body.error,
+    'Enter the password for this collaboration link.',
+    'password-protected links ask for their password without requiring an account'
   );
   eq(
-    (
-      await call(
-        'POST',
-        '/collab/join',
-        { share: sh.id, key: sh.viewKey, password: 'wrong password' },
-        cookie
-      )
-    ).status,
+    (await call('POST', '/collab/join', { share: sh.id, key: sh.viewKey, password: 'wrong password' }))
+      .status,
     403,
     'wrong password is refused'
   );
+  const anonymousProtectedJoin = await call('POST', '/collab/join', {
+    share: sh.id,
+    key: sh.viewKey,
+    password: 'secure pass 42',
+    name: 'Guest'
+  });
+  eq([anonymousProtectedJoin.status, anonymousProtectedJoin.body.authenticated], [200, false]);
+  await call('POST', '/collab/' + sh.id + '/leave', {
+    peer: anonymousProtectedJoin.body.peer,
+    token: anonymousProtectedJoin.body.token
+  });
   const protectedJoin = await call(
     'POST',
     '/collab/join',
@@ -713,6 +717,17 @@ await test('the share panel toggles login and password protection', async () => 
     const pid = LogicLabHost.pid();
     return (await (await fetch('/api/collab/share?pid=' + pid)).json()).share.hasPassword;
   });
+  const P = await open();
+  await P.page.goto(app2.url + '#join=' + links.id + '.' + links.viewKey);
+  await P.page.waitForFunction(() => window.LogicLabCollab);
+  await P.page.waitForSelector('#cb-jpw');
+  eq(await P.page.locator('#cb-nm').count(), 0, 'password prompt does not ask for a name');
+  await P.page.fill('#cb-jpw', 'browser password 42');
+  await P.page.click('#cb-go');
+  await P.page.waitForFunction(() => LogicLabCollab.session(), null, { timeout: 15000 });
+  eq(await P.page.evaluate(() => LogicLabCollab.session().name), 'Guest');
+  await P.page.evaluate(() => LogicLabCollab.leave());
+  await P.ctx.close();
   await O.page.uncheck('#cb-password-toggle');
   await O.page.waitForFunction(async () => {
     const pid = LogicLabHost.pid();
@@ -735,14 +750,12 @@ await test('the share panel toggles login and password protection', async () => 
     'the signed-in owner is identified as authenticated'
   );
 });
-const joinAs = async (key, name) => {
+const joinAs = async (key) => {
   const c = await open();
   await c.page.goto(app2.url + '#join=' + links.id + '.' + key);
-  await c.page.waitForFunction(() => window.LogicLabCollab);
-  await c.page.waitForSelector('#cb-nm');
-  await c.page.fill('#cb-nm', name);
-  await c.page.click('#cb-go');
   await c.page.waitForFunction(() => LogicLabCollab.session(), null, { timeout: 15000 });
+  eq(await c.page.locator('#cb-modal, #cb-nm').count(), 0, 'public link joins without a name prompt');
+  eq(await c.page.evaluate(() => LogicLabCollab.session().name), 'Guest');
   return c;
 };
 let E, V;
@@ -762,14 +775,14 @@ const connected = (c, n) =>
     { timeout: 30000 }
   );
 await test('guest with the edit link joins without an account, sees the circuit, and connects over WebRTC', async () => {
-  E = await joinAs(links.editKey, 'Eddie');
+  E = await joinAs(links.editKey);
   await connected(E, 1);
   await connected(O, 1);
   eq(await parts(E), await parts(O));
   eq((await parts(E)).length, 3);
 });
 await test('guest with the view link joins read-only and connects to both', async () => {
-  V = await joinAs(links.viewKey, 'Vera');
+  V = await joinAs(links.viewKey);
   await connected(V, 2);
   await connected(E, 2);
   ok(await V.page.evaluate(() => document.body.classList.contains('ro') && LogicLabHost.isReadOnly()));
@@ -987,9 +1000,9 @@ await test('accepted invites persist in Recent Projects and reopen without the i
   await I.page.waitForFunction(() => window.LogicLabCollab);
   await I.page.waitForFunction(() => document.querySelector('#av').textContent.trim() !== 'Sign in');
   await I.page.evaluate((room) => (location.hash = 'invite=' + room), room);
-  await I.page.waitForSelector('#cb-go');
-  await I.page.click('#cb-go');
   await I.page.waitForFunction(() => LogicLabCollab.session() && document.querySelector('#wl').hidden);
+  eq(await I.page.evaluate(() => LogicLabCollab.session().name), 'Recent Member');
+  eq(await I.page.locator('.cb-modal').count(), 0, 'accepted account invitation joins without confirmation');
   await I.page.click('#hm');
   const row = I.page.locator('.rr[data-id="shared-' + room + '"]');
   await row.waitFor();
