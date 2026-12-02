@@ -36,6 +36,7 @@ The sidebar can be collapsed with the menu button; the choice is remembered.
 2. Save the settings. The key is encrypted with `JWT_SECRET`; only a masked hint is returned to the admin panel.
 3. Turn on **Require email verification for new accounts** and save again. Existing accounts stay verified. New accounts receive a single-use verification link; unverified users can request another email from the sign-in form.
 4. Users can request a password reset from the sign-in form. Reset links expire after one hour, verification links after 24 hours, and both are single-use.
+5. Use **Send test email to my admin address** to confirm the saved key and sender can deliver mail. Provider errors are shown in Settings.
 
 The Resend API key and a valid sender address must be configured before email verification can be enabled. `RESEND_API_KEY` can be used as a server-side environment secret instead of saving the key in Settings.
 

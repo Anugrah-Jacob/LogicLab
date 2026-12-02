@@ -2387,7 +2387,8 @@ footer {
     padding-bottom: 0;
   }
   :root {
-    --mobile-nav-height: 84px;
+    --mobile-nav-height: 60px;
+    --mobile-welcome-nav-clearance: 84px;
     --mobile-draw-height: 58px;
   }
   header {
@@ -2511,7 +2512,7 @@ footer {
     max-height: calc(100dvh - var(--mobile-nav-height) - var(--mobile-draw-height) - 180px);
     margin: 0;
     z-index: 55;
-    transform: translateY(130%);
+    transform: translateY(calc(100% + var(--mobile-nav-height) + var(--mobile-draw-height)));
     transition: transform 0.25s ease;
     box-shadow: 0 -12px 40px #1e3a8a45;
   }
@@ -2519,9 +2520,14 @@ footer {
     transform: none;
   }
   #dt {
+    position: fixed;
+    right: 8px;
+    bottom: calc(var(--mobile-nav-height) + env(safe-area-inset-bottom, 0px));
+    left: 8px;
+    z-index: 57;
     overflow-x: auto;
     flex-wrap: nowrap;
-    margin: 8px 8px 0;
+    margin: 0;
     padding: 4px 8px;
     scrollbar-width: none;
   }
@@ -3803,7 +3809,7 @@ body.ro main {
     box-sizing: border-box;
   }
   #dt {
-    margin-bottom: calc(60px + env(safe-area-inset-bottom, 0px));
+    margin-bottom: 0;
   }
 }
 @media (max-width: 360px) {
@@ -4138,7 +4144,7 @@ body.wl-open footer {
     width: 100%;
     box-sizing: border-box;
     min-height: 0;
-    padding: 14px 14px calc(34px + var(--mobile-nav-height) + env(safe-area-inset-bottom, 0px));
+    padding: 14px 14px calc(34px + var(--mobile-welcome-nav-clearance) + env(safe-area-inset-bottom, 0px));
     overflow-x: hidden;
     overflow-y: auto;
     overscroll-behavior: contain;
@@ -4151,6 +4157,12 @@ body.wl-open footer {
     grid-template-columns: minmax(0, 1fr) 40px auto;
     gap: 8px;
     margin-bottom: 12px;
+    padding: 4px 0;
+    background: var(--bg);
+  }
+  .wtop.scrolled {
+    grid-template-columns: minmax(0, 1fr) 40px;
+    box-shadow: 0 8px 12px -12px #0008;
   }
   .sbx {
     padding: 0 10px;
@@ -4171,6 +4183,9 @@ body.wl-open footer {
   #wav {
     padding: 0 12px;
     white-space: nowrap;
+  }
+  .wtop.scrolled #wav {
+    display: none;
   }
   #wbn {
     gap: 8px;

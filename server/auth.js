@@ -223,8 +223,9 @@ export async function resendVerification(request, env, settings) {
       try {
         await sendOneTimeEmail(request, env, settings, user, 'verify');
       } catch (e) {
-        if (!e.message.startsWith('Please wait'))
+        if (!e.message.startsWith('Please wait')) {
           console.error('verification email delivery failed:', e.message);
+        }
       }
     }
   }
@@ -266,8 +267,9 @@ export async function forgotPassword(request, env, settings) {
       try {
         await sendOneTimeEmail(request, env, settings, user, 'reset');
       } catch (e) {
-        if (!e.message.startsWith('Please wait'))
+        if (!e.message.startsWith('Please wait')) {
           console.error('password reset email delivery failed:', e.message);
+        }
       }
     }
   }

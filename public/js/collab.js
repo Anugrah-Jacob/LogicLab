@@ -1072,20 +1072,24 @@
   chatBox.hidden = true;
   document.body.append(chatBox);
 
-  const avatar = (p, id, big) =>
-    '<span class="cb-av' +
-    (S && S.speaking.has(id) ? ' cb-sp' : '') +
-    (big ? ' cb-big' : '') +
-    '" style="background:' +
-    COLORS[(p.slot || 0) % COLORS.length] +
-    '" title="' +
-    esc(p.name) +
-    '">' +
-    esc(initials(p.name)) +
-    '</span>';
+  const avatar = (p, id, big) => {
+    const name = p.name || 'Guest';
+    return (
+      '<span class="cb-av' +
+      (S && S.speaking.has(id) ? ' cb-sp' : '') +
+      (big ? ' cb-big' : '') +
+      '" style="background:' +
+      COLORS[(p.slot || 0) % COLORS.length] +
+      '" title="' +
+      esc(name) +
+      '">' +
+      esc(initials(name)) +
+      '</span>'
+    );
+  };
   function everyone() {
     if (!S) return [];
-    const me = { peer: S.peer, name: S.name + ' (you)', role: S.role, slot: S.slot };
+    const me = { peer: S.peer, name: (S.name || 'Guest') + ' (you)', role: S.role, slot: S.slot };
     return [me, ...[...S.roster.values()].filter((p) => p.peer !== S.peer)];
   }
   function renderBar() {

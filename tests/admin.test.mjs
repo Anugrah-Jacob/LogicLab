@@ -179,6 +179,29 @@ await test('email delivery credentials are stored encrypted and verification req
   ok(!JSON.stringify(saved.data).includes('re_test_secret'), 'Resend secret is never returned');
   const stored = await app.env.DB.prepare("SELECT v FROM settings WHERE k='resend_key'").first();
   ok(stored.v && !stored.v.includes('re_test_secret'), 'Resend secret is encrypted in storage');
+  const nativeFetch = globalThis.fetch;
+  const deliveries = [];
+  let providerResponse = Response.json({ id: 'test-message' });
+  globalThis.fetch = async (input, init) => {
+    if (String(input) === 'https://api.resend.com/emails') {
+      deliveries.push({ body: JSON.parse(init.body), authorization: init.headers.authorization });
+      return providerResponse;
+    }
+    return nativeFetch(input, init);
+  };
+  try {
+    const sent = await admin.post('/admin/settings/test-email', {});
+    eq(sent.status, 200);
+    eq(sent.data.ok, true);
+    eq(deliveries[0].body.to, [adminEmail]);
+    eq(deliveries[0].authorization, 'Bearer re_test_secret');
+    providerResponse = Response.json({ message: 'Invalid API key' }, { status: 401 });
+    const failed = await admin.post('/admin/settings/test-email', {});
+    eq(failed.status, 502);
+    eq(failed.data.error, 'Email delivery failed: Invalid API key');
+  } finally {
+    globalThis.fetch = nativeFetch;
+  }
   eq(
     (await admin.put('/admin/settings', { clearResendKey: true })).status,
     400,
@@ -502,6 +525,7 @@ await test('admin panel: sign-in screen, access control, dashboard, users, setti
     document.querySelector('#emailsettings [name=resendKey]')?.placeholder.includes('1234')
   );
   eq(await page.locator('#emailsettings [name=emailVerification]').isChecked(), true);
+  ok(await page.isVisible('#emailsettings [data-act=testemail]'), 'admin can test email delivery');
   await page.click('.nav a[data-page=system]');
   await page.waitForSelector('.pill');
   ok((await page.locator('table.t').innerText()).includes('Database migrations'));

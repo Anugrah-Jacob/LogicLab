@@ -1150,7 +1150,7 @@ await test('touch taps outside pin markers still connect without opening a conte
     LogicLab.build({
       parts: [
         { id: 'A', type: 'IN' },
-        { id: 'U1', type: 'NOT' }
+        { id: 'U1', type: 'AND' }
       ]
     })
   );
@@ -1164,7 +1164,7 @@ await test('touch taps outside pin markers still connect without opening a conte
       screen = (x, y) => ({ x: r.x + v.x + x * v.s, y: r.y + v.y + y * v.s });
     return {
       start: screen(a.x + 76, a.y + 22),
-      end: screen(g.x, g.y + 20)
+      end: screen(g.x, g.y + 40)
     };
   });
   const tap = (point) =>
@@ -1204,10 +1204,9 @@ await test('touch taps outside pin markers still connect without opening a conte
   }));
   const a = await p.evaluate(() => LogicLab.exportProject().nodes.find((n) => n.name === 'A').id),
     g = await p.evaluate(() => LogicLab.exportProject().nodes.find((n) => n.name === 'U1').id);
-  ok(
-    result.wires.some((w) => w.a === a && w.b === g),
-    'two touch taps should connect nearby output and input pins'
-  );
+  const connectedWire = result.wires.find((w) => w.a === a && w.b === g);
+  ok(connectedWire, 'two touch taps should connect nearby output and input pins');
+  eq(connectedWire.bp, 1, 'touch wiring snaps to the selected numbered input connector');
   ok(result.menuHidden, 'ordinary touch taps should not open a context menu');
   await m.close();
 });
@@ -1861,6 +1860,38 @@ await test('phone layout has no sideways scrolling and a working bottom navigati
   await p.click('#wn');
   await p.waitForTimeout(400);
   ok(await p.isVisible('#bn'), 'bottom nav visible');
+  await p.click('#bn [data-n=wave]');
+  await p.waitForFunction(() => document.body.classList.contains('sh-wave'));
+  await p.waitForTimeout(300);
+  const waveformBounds = await p.evaluate(() => {
+    const rect = (selector) => document.querySelector(selector).getBoundingClientRect();
+    return {
+      visible: rect('footer').top < innerHeight && rect('footer').bottom > 0,
+      panelTop: rect('footer').top,
+      panelBottom: rect('footer').bottom,
+      toolbarTop: rect('#dt').top,
+      toolbarBottom: rect('#dt').bottom,
+      navTop: rect('#bn').top
+    };
+  });
+  eq(waveformBounds.visible, true, 'the waveform panel opens on mobile');
+  ok(waveformBounds.panelTop >= 0, 'the waveform panel stays within the phone viewport');
+  ok(
+    waveformBounds.panelBottom <= waveformBounds.toolbarTop + 1,
+    'the waveform panel sits above the drawing toolbar: ' + JSON.stringify(waveformBounds)
+  );
+  ok(
+    waveformBounds.toolbarBottom <= waveformBounds.navTop + 1,
+    'the drawing toolbar sits above the bottom navigation'
+  );
+  await p.click('#bn [data-n=wave]');
+  await p.waitForFunction(() => !document.body.classList.contains('sh-wave'));
+  await p.waitForFunction(() => document.querySelector('footer').getBoundingClientRect().top >= innerHeight);
+  eq(
+    await p.locator('#bn [data-n=wave]').evaluate((button) => button.classList.contains('on')),
+    false,
+    'the waveform panel closes when toggled again'
+  );
   ok(
     await p.locator('#tpan').evaluate((button) => button.classList.contains('on')),
     'Pan is the default touch tool'
@@ -1933,6 +1964,26 @@ await test('phone layout has no sideways scrolling and a working bottom navigati
     const main = document.querySelector('#wmain');
     main.scrollTop = main.scrollHeight;
   });
+  await p.waitForFunction(() => document.querySelector('.wtop').classList.contains('scrolled'));
+  eq(
+    await p.locator('#wav').evaluate((button) => getComputedStyle(button).display),
+    'none',
+    'the sticky welcome header keeps only search and theme controls while scrolling'
+  );
+  await p.evaluate(() => {
+    document.querySelector('#wmain').scrollTop = 0;
+  });
+  await p.waitForFunction(() => !document.querySelector('.wtop').classList.contains('scrolled'));
+  ok(await p.isVisible('#wav'), 'the welcome account button returns at the top');
+  await p.evaluate(() => {
+    const main = document.querySelector('#wmain');
+    main.scrollTop = main.scrollHeight;
+  });
+  await p.waitForFunction(
+    () =>
+      document.querySelector('#faq').getBoundingClientRect().bottom <=
+      document.querySelector('#bn').getBoundingClientRect().top + 1
+  );
   const welcomeClear = await p.evaluate(() => {
     const faq = document.querySelector('#faq').getBoundingClientRect(),
       nav = document.querySelector('#bn').getBoundingClientRect();

@@ -25,7 +25,7 @@ import {
   aiReady
 } from './settings.js';
 import { testProvider } from './ai.js';
-import { emailKeyHint, resolveResendKey, saveResendKey } from './email.js';
+import { emailKeyHint, resolveResendKey, saveResendKey, sendEmail } from './email.js';
 
 const DAY = 864e5;
 const isoDay = (t) => new Date(t).toISOString().slice(0, 10);
@@ -497,6 +497,20 @@ export async function testSettings(env) {
   return json(await testProvider(env, await loadSettings(env)));
 }
 
+export async function testEmailDelivery(env, me) {
+  try {
+    await sendEmail(env, await loadSettings(env), {
+      to: me.email,
+      subject: 'LogicLab email configuration test',
+      text: 'Email delivery is configured correctly for your LogicLab instance.'
+    });
+    return json({ ok: true, message: 'Test email sent to ' + me.email + '.' });
+  } catch (e) {
+    console.error('email test delivery failed:', e.message);
+    return fail(502, e.message || 'Email delivery failed. Check the Resend key and verified sender address.');
+  }
+}
+
 /* ---- router for /api/admin/* ---- */
 export async function handleAdmin(request, env, me, path, url) {
   const m = request.method;
@@ -517,6 +531,7 @@ export async function handleAdmin(request, env, me, path, url) {
   if (r && m === 'DELETE') return deleteProjectAdmin(env, decodeURIComponent(r[1]), decodeURIComponent(r[2]));
   if (path === '/admin/settings' && m === 'GET') return getSettings(env);
   if (path === '/admin/settings' && m === 'PUT') return putSettings(request, env);
+  if (path === '/admin/settings/test-email' && m === 'POST') return testEmailDelivery(env, me);
   if (path === '/admin/settings/test' && m === 'POST') return testSettings(env);
   return fail(404, 'Not found');
 }

@@ -866,7 +866,7 @@
           : '') +
         '<label class="sw"><input type="checkbox" name="emailVerification"' +
         (s.emailVerification ? ' checked' : '') +
-        '>Require email verification for new accounts</label><p class="muted">Existing accounts remain verified. New sign-ups must verify their email; users can also request password reset links.</p><div id="emailmsg"></div><button class="btn pr">Save email settings</button></form>' +
+        '>Require email verification for new accounts</label><p class="muted">Existing accounts remain verified. New sign-ups must verify their email; users can also request password reset links.</p><div id="emailmsg"></div><div class="acts" style="justify-content:flex-start"><button class="btn pr">Save email settings</button><button type="button" class="btn soft" data-act="testemail">Send test email to my admin address</button></div></form>' +
         '<div class="card" style="margin-top:16px"><h2>' +
         ic('gear') +
         'Good to know</h2><ul class="muted" style="padding-left:18px;margin:0"><li>LogicLab AI builds circuits by calling tools, so pick a model that supports <b>tool / function calling</b>.</li><li>Model names change over time. Check your provider’s model list if the test fails with “model not found”.</li><li>Changing providers keeps every user’s chat working; no data needs to be migrated.</li></ul></div></div></div>'
@@ -1213,6 +1213,20 @@
           esc(r.reply) +
           '”.</div>'
         : '<div class="alert bad">' + esc(r.error) + '</div>';
+      return;
+    }
+    if (act === 'testemail') {
+      const box = $('#emailmsg');
+      b.disabled = true;
+      box.innerHTML = '<div class="alert info">Sending test email…</div>';
+      try {
+        const result = await api('/admin/settings/test-email', { method: 'POST' });
+        box.innerHTML = '<div class="alert ok">' + esc(result.message) + '</div>';
+      } catch (err) {
+        box.innerHTML = '<div class="alert bad">' + esc(err.message) + '</div>';
+      } finally {
+        b.disabled = false;
+      }
       return;
     }
     if (act === 'clearkey') {

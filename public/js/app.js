@@ -8202,6 +8202,14 @@
     tplRender();
     rcRender();
   };
+  $('#wmain').addEventListener(
+    'scroll',
+    (e) => {
+      if (innerWidth <= 800)
+        e.currentTarget.querySelector('.wtop').classList.toggle('scrolled', e.currentTarget.scrollTop > 24);
+    },
+    { passive: true }
+  );
   $('#wn2').onclick = () => newProj();
   $('#wex').onclick = () => $('#wt').scrollIntoView({ behavior: 'smooth' });
   $('#wai').onclick = makeWithAI;
